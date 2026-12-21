@@ -26,6 +26,14 @@ describe('per-model multiplier pricing',()=>{
   expect(ref.source).toBe('USER_PROVIDED_REFERENCE');
   expect(referenceRates(ref,.13,[])).toMatchObject({inputRate:'2.600000',cachedInputRate:'0.130000',outputRate:'13.000000'});
  });
+ it('publishes the StellaIsle GPT-6.3 Astra card with standard and long-context periods',()=>{
+  const ref=modelPriceReference('openai','gpt-6.3-astra',defaultMoneyPolicy.prices)!;
+  expect(ref.source).toBe('USER_PROVIDED_REFERENCE');expect(ref.costMultiplier).toBe(.052);
+  expect(ref.periods.map(p=>p.id)).toEqual(['standard','long_context']);
+  expect(ref.periods[0].prices).toEqual({input:8,cached:.4,output:40});
+  expect(ref.periods[1].prices).toEqual({input:16,cached:.8,output:60});
+  expect(referenceRates(ref,.0676,[])).toMatchObject({inputRate:'5.408000',cachedInputRate:'0.270400',outputRate:'27.040000'});
+ });
  it('labels custom references and never mutates source prices across models',()=>{
   const prices=structuredClone(defaultMoneyPolicy.prices);prices['deepseek-flash'].peak.input=3;
   expect(modelPriceReference('deepseek','deepseek-flash',prices)?.source).toBe('CONFIGURED_REFERENCE');

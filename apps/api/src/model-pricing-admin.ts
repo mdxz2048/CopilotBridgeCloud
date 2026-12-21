@@ -34,7 +34,7 @@ export async function registerModelPricingAdmin(app:FastifyInstance) {
    let balance:unknown=null,balanceStatus='UNSUPPORTED',checkedAt:string|null=null;
    if(!p.enabled)balanceStatus='DISABLED';else try{
     const adapter=await providerFor(p.id,p.code) as Awaited<ReturnType<typeof providerFor>>&{balance?:(signal?:AbortSignal)=>Promise<{balances:Array<{currency:string;total:string}>;checkedAt:string}>};
-    if(adapter.balance){const result=await adapter.balance(AbortSignal.timeout(2000));balance=result.balances;checkedAt=result.checkedAt;balanceStatus='AVAILABLE';}
+    if(adapter.balance){const result=await adapter.balance(AbortSignal.timeout(4000));balance=result.balances;checkedAt=result.checkedAt;balanceStatus='AVAILABLE';}
    }catch{balanceStatus='ERROR';}
    return {id:p.id,name:p.name,enabled:p.enabled,balance,balanceStatus,checkedAt,...summary(stats.filter(s=>s.providerId===p.id))};
   }));

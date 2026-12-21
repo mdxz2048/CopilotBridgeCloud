@@ -89,4 +89,16 @@ describe('OpenAI native Responses adapter',()=>{
     const checked=await probeOpenAIResponses(new OpenAIProvider('https://relay.example/v1','fixture',10000),'fixture-native',false);
     expect(checked.capabilities).toMatchObject({vision,visionProbe:vision?'passed':'unverified',tools:true,streaming:true});
   });
+  it('reads the StellaIsle quota pool only for connections that expose a balance endpoint',async()=>{
+    const fetcher=vi.fn(async(url:string,init:{headers:{Authorization:string}})=>{expect(url).toBe('https://cdn2.stellaisle.com/api/usage/token/');expect(init.headers.Authorization).toBe('Bearer fixture');return Response.json({code:true,data:{unlimited_quota:true,total_used:164,user_quota:{total_available:4999836,total_used:164}}});});vi.stubGlobal('fetch',fetcher);
+    const stellar=new OpenAIProvider('https://cdn2.stellaisle.com/v1','fixture',10000);
+    expect(stellar.costEstimateProfile).toBe('stellaisle');
+    expect(await stellar.balance!()).toMatchObject({balances:[{currency:'CNY',total:'9.9997'}]});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(new OpenAIProvider('https://gateai.cc/v1','fixture',10000).balance).toBeUndefined();
+    expect(new OpenAIProvider('https://gateai.cc/v1','fixture',10000).costEstimateProfile).toBe('gateai');
+    const configured=new OpenAIProvider('https://relay.example/v1','fixture',10000,[],false,{balanceUrl:'https://relay.example/api/usage/token/',balanceQuotaPerUnit:1000,balanceCurrency:'USD'});
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({data:{user_quota:{total_available:2500}}})));
+    expect(await configured.balance!()).toMatchObject({balances:[{currency:'USD',total:'2.5000'}]});
+  });
 });

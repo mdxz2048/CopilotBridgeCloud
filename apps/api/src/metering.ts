@@ -6,6 +6,7 @@ import { normalizeUsage, ratePoints, type BillingPolicy, type NormalizedUsage, t
 import { applyWalletChange, walletSummary } from './wallet.js';
 import type { BillingMode } from './billing-mode.js';
 import {rateGateAI61Points} from './gateai-rating.js';
+import {rateStellaisleAstraPoints} from './stellaisle-rating.js';
 
 export type RequestState = 'COMPLETED' | 'CLIENT_DISCONNECTED' | 'PROVIDER_ERROR';
 export type MeteredResult = {
@@ -33,7 +34,9 @@ export function evaluateMeteredUsage(result: MeteredResult, policy: BillingPolic
     try {
       const snapshot=result.costAudit?.rateSnapshot as Record<string,unknown>|undefined;
       const gateai=policy==='MANAGED_USAGE'&&snapshot?.source==='USER_PROVIDED_GATEAI_PRICE_CARD'&&snapshot.model==='gpt-6.1-sol';
+      const astra=policy==='MANAGED_USAGE'&&snapshot?.source==='USER_PROVIDED_STELLAISLE_PRICE_CARD'&&snapshot.model==='gpt-6.3-astra';
       if(gateai){if(!version)throw new Error('RATE_CARD_REQUIRED');rated=rateGateAI61Points(usage,version,snapshot.cacheWriteTokens??0);}
+      else if(astra){if(!version)throw new Error('RATE_CARD_REQUIRED');rated=rateStellaisleAstraPoints(usage,version,snapshot.cacheWriteTokens??0,snapshot.cacheWrite12hTokens??0);}
       else rated = ratePoints(policy, usage, version);
     }
     catch { ratingError = true; }

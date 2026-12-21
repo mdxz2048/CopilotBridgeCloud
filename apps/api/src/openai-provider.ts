@@ -2,12 +2,40 @@ import type { CanonicalRequest, ProviderAdapter } from './provider.js';
 import { executeNativeResponses, providerHttpFailure } from './native-responses.js';
 import { ApiError } from './errors.js';
 
+export type ProviderBalance = { balances: Array<{ currency: string; total: string; granted?: string; toppedUp?: string }>; checkedAt: string };
+
 /** Native Responses only. No tool executor, completion converter or generation retry. */
 export class OpenAIProvider implements ProviderAdapter {
   readonly nativeProtocols = ['responses'] as const;
-  constructor(private readonly baseUrl: string, private readonly key: string, private readonly timeoutMs: number, private readonly reasoningModels: string[] = [], private readonly emptyToolsWorkaround = false) {}
+  /** Present only for connections whose operator configured a balance endpoint (e.g. StellaIsle). */
+  readonly balance?: (signal?: AbortSignal) => Promise<ProviderBalance>;
+  constructor(private readonly baseUrl: string, private readonly key: string, private readonly timeoutMs: number, private readonly reasoningModels: string[] = [], private readonly emptyToolsWorkaround = false, private readonly config: Record<string, unknown> = {}) {
+    const endpoint = this.balanceEndpoint();
+    if (endpoint) this.balance = (signal?: AbortSignal) => this.fetchBalance(endpoint, signal);
+  }
   get costEstimateProfile() {
-    try{return new URL(this.baseUrl).hostname==='gateai.cc'?'gateai' as const:undefined;}catch{return undefined;}
+    try{const host=new URL(this.baseUrl).hostname;return host==='gateai.cc'?'gateai' as const:host==='stellaisle.com'||host.endsWith('.stellaisle.com')?'stellaisle' as const:undefined;}catch{return undefined;}
+  }
+  private balanceEndpoint(): { url: string; quotaPerUnit: number; currency: string } | null {
+    try {
+      const configured = this.config.balanceUrl;
+      const base = new URL(this.baseUrl);
+      const stellaisle = base.hostname === 'stellaisle.com' || base.hostname.endsWith('.stellaisle.com');
+      const url = typeof configured === 'string' && configured ? configured : stellaisle ? `${base.origin}/api/usage/token/` : null;
+      if (!url) return null;
+      const quotaPerUnit = Number(this.config.balanceQuotaPerUnit ?? 500000);
+      return { url, quotaPerUnit: Number.isFinite(quotaPerUnit) && quotaPerUnit > 0 ? quotaPerUnit : 500000,
+        currency: typeof this.config.balanceCurrency === 'string' && /^[A-Z]{3}$/.test(this.config.balanceCurrency) ? this.config.balanceCurrency : 'CNY' };
+    } catch { return null; }
+  }
+  private async fetchBalance(endpoint: { url: string; quotaPerUnit: number; currency: string }, signal?: AbortSignal): Promise<ProviderBalance> {
+    const response = await fetch(endpoint.url, { headers: { Authorization: `Bearer ${this.key}` },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`HTTP_${response.status}`);
+    const body = await response.json() as { code?: boolean; data?: { unlimited_quota?: boolean; user_quota?: { total_available?: number; total_used?: number } } };
+    const available = body?.data?.user_quota?.total_available;
+    if (typeof available !== 'number' || !Number.isFinite(available)) throw new Error('BALANCE_UNAVAILABLE');
+    return { balances: [{ currency: endpoint.currency, total: (available / endpoint.quotaPerUnit).toFixed(4) }], checkedAt: new Date().toISOString() };
   }
   async executeNative(request: CanonicalRequest, modelId: string, signal: AbortSignal, onEvent?: Parameters<typeof executeNativeResponses>[5]) {
     // Some compatible gateways reject an empty tool list. The placeholder is
