@@ -43,3 +43,15 @@
 - 根因：桌面请求带 `reasoning: {effort:"none", summary:"detailed"}`；App 未设置思考模式时原样转发，Cloud `nativeReasoning`（openai profile、可思考=false）只在 `mode==="normal"` 时剥离 `effort`，无 mode 时把 `effort:"none"` 传给上游。飓星API 上游返回 400：`gpt-6.3-astra does not support reasoning effort "none"; use low, medium, high, xhigh or max`（`local_shell` 工具类型同样不被支持，本请求未包含）。逐项验证 `store:false`、`include`、`prompt_cache_key`、`client_metadata`、`parallel_tool_calls`、`namespace`/`web_search`/`custom` 工具、>272K 等均已通过。
 - 修复：`nativeResponses` 在 openai profile 且 `!canThink` 时剥离 `effort:"none"`（保留 `summary`）；不改变可思考模型及 DeepSeek 行为。commit `0671e54`，API 单元 47 项相关测试通过。
 - 部署：镜像 `bridge-api:astra-0671e54`（`047d6d33298e`）→ `src-api:latest`；回滚 `src-api:astra-7ebc515`（`b55286fe70c3`）。`/health` 200；源码与 `apps/api/dist/server.js` sha256 `1e59401a7f0cf8d5dcbe0b9af6525d58ea1e1a394deefb427fadd4f09cad8a3a` 已同步。
+
+## 2026-12-21 启用思考等级（客户端可选思考强度）
+
+- 需求：官方 Codex 客户端里可为 `GPT-6.3 Astra` 选择思考强度，而不是显示「无」。
+- 变更：
+  - `provider.config` 增加 `nativeReasoningModels:["gpt-6.3-astra"]`、`normalEffort:"low"`；`OpenAIProvider` 把 `normalEffort` 传给 `executeNativeResponses`。
+  - `nativeReasoning`：openai 协议、可思考=true 时 `mode:"normal"` 用 `normalEffort` 代替 `effort:"none"`；`effort:"none"` 也映射为 `normalEffort`（仅配置该项的连接）。其他连接保持原行为。
+  - `probeOpenAIResponses`：工具调用没有 reasoning 项时，追加一道 high effort 文本题（`27*43`）验证 reasoning 项或 reasoning_tokens 后才判定具备思考能力。
+  - 数据：`model_instances`（`9b27a3da-bd5d-4dd3-9d9b-28250056eefa`）capabilities `reasoning:true`、`reasoningModes:["normal","thinking","auto"]`、`defaultReasoningMode:"auto"`（经管理 `check` 探针通过：文本/工具/思考/图片），`models.supports_reasoning=true`。
+- 效果：Cloud `/v1/models` 该模型 `capabilities.reasoning=true`；App 模型目录 `supported_reasoning_levels=[low,medium,high]`、默认 `medium`；官方客户端出现思考等级，请求带 `reasoning.effort`（low/medium/high 上游均接受）。
+- 注意：上游 `gpt-6.3-astra` 只有 high（或缺省）会实际产生 reasoning_tokens；low/medium 实测为 0。若客户端仍发 `mode:"normal"`，会映射为 `effort:"low"`，不再触发 400。
+- 部署：commit `c67efef`；镜像 `bridge-api:astra-c67efef`（`1ad3f7e1dea3`）→ `src-api:latest`；回滚 `src-api:astra-0671e54`（`047d6d33298e`）。server.js sha256 `65074ea5da279e9b8f797b161a513ecbe52d93b16a7e4178760a2df6295b21e9`，源码与 dist 已同步；相关 API 单元 53 项通过、typecheck/build 通过。
