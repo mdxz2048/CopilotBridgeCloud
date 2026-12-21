@@ -90,6 +90,11 @@ export function nativeReasoning(request: CanonicalRequest, canThink = true,profi
     const {mode:_mode,...rest}=value;
     if(!canThink && (mode==='thinking'||(typeof rest.effort==='string'&&rest.effort!=='none'&&mode!=='normal')))throw new ApiError(422,'UNSUPPORTED_CAPABILITY','该资源未验证思考能力。');
     if(mode==='normal'){if(canThink)return {...rest,effort:'none'};const {effort:_effort,...plain}=rest;return plain;}
+    // The desktop sends effort:none when its mode selector is "none". Some
+    // OpenAI-compatible gateways reject that value outright (gpt-6.3-astra on
+    // StellaIsle: "does not support reasoning effort none"). Resources without
+    // verified thinking treat it as the normal path, so omit the value.
+    if(!canThink&&rest.effort==='none'){const {effort:_effort,...plain}=rest;return plain;}
     return rest;
   }
   const aliases: Record<string, string> = { minimal:'low', medium:'high', xhigh:'high', ultra:'max' };
