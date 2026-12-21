@@ -100,6 +100,8 @@ describe('native Responses protocol',()=>{
     expect(nativeReasoning({...request,reasoning:{mode:'normal'}},false,'openai')).toEqual({});
     expect(nativeReasoning({...request,reasoning:{effort:'none',summary:'detailed'}},false,'openai')).toEqual({summary:'detailed'});
     expect(()=>nativeReasoning({...request,reasoning:{effort:'low',summary:'detailed'}},false,'openai')).toThrow();
+    expect(nativeReasoning({...request,reasoning:{mode:'normal'}},true,'openai',{normalEffort:'low'})).toEqual({effort:'low'});
+    expect(nativeReasoning({...request,reasoning:{effort:'none',summary:'detailed'}},true,'openai',{normalEffort:'low'})).toEqual({effort:'low',summary:'detailed'});
     for(const profile of ['openai','deepseek'] as const)for(const patch of [{background:true},{conversation:'external'}])expect(()=>validateNativeRequest({...request,...patch},profile)).toThrow();
     vi.stubGlobal('fetch',vi.fn(async(_url,init)=>{const wire=JSON.parse(init.body);expect(wire.tools).toEqual(request.tools);expect(wire.instructions).toBeUndefined();expect(wire.reasoning).toEqual({effort:'medium'});expect(wire.metadata).toEqual({keep:true});return Response.json({...terminal,output:[terminal.output[1],{...terminal.output[1],id:'fc_2',call_id:'call_2'}]});}));
     const result=await executeNativeResponses('https://api.openai.com/v1','fixture',request,'gpt-fixture',new AbortController().signal,undefined,{responsesProfile:'openai',canThink:true});expect(result.status).toBe('completed');expect(result.toolCalls).toBe(2);

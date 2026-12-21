@@ -101,4 +101,12 @@ describe('OpenAI native Responses adapter',()=>{
     vi.stubGlobal('fetch',vi.fn(async()=>Response.json({data:{user_quota:{total_available:2500}}})));
     expect(await configured.balance!()).toMatchObject({balances:[{currency:'USD',total:'2.5000'}]});
   });
+  it('verifies reasoning with a high-effort text probe when the tool call emits no reasoning',async()=>{
+    const call={...output,output:[{type:'function_call',call_id:'c',name:'bridge_probe',arguments:'{"value":1}'}]};
+    const thinking={...output,output:[{type:'reasoning',id:'rs_1',content:[]},{type:'message',id:'m2',role:'assistant',content:[{type:'output_text',text:'1161'}]}],usage:{input_tokens:20,output_tokens:30,total_tokens:50,output_tokens_details:{reasoning_tokens:12}}};
+    const fetcher=vi.fn(async(_url:string,init:{body:string})=>{const body=JSON.parse(init.body);if(body.stream)return new Response(`event: response.created\ndata: ${JSON.stringify({type:'response.created',response:{id:'u',status:'in_progress'}})}\n\nevent: response.completed\ndata: ${JSON.stringify({type:'response.completed',response:call})}\n\n`);if(String(body.input).includes('27*43'))return Response.json(thinking);return Response.json(output);});vi.stubGlobal('fetch',fetcher);
+    const checked=await probeOpenAIResponses(new OpenAIProvider('https://cdn2.stellaisle.com/v1','fixture',10000,['fixture-native']),'fixture-native',true);
+    expect(checked.capabilities).toMatchObject({reasoning:true,reasoningModes:['normal','thinking','auto'],defaultReasoningMode:'auto'});
+    expect(checked.inputTokens).toBe(4+4+20+4);expect(checked.outputTokens).toBe(2+2+30+2);
+  });
 });

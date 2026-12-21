@@ -82,19 +82,22 @@ export function validateNativeRequest(request: CanonicalRequest,profile:Response
   return {ignoredFields,ignoredToolTypes};
 }
 
-export function nativeReasoning(request: CanonicalRequest, canThink = true,profile:ResponsesProfile='deepseek') {
+export function nativeReasoning(request: CanonicalRequest, canThink = true,profile:ResponsesProfile='deepseek',options:{normalEffort?:'low'}={}) {
   const value = request.reasoning ?? {};
   const mode = value.mode;
   if (mode !== undefined && !['normal','thinking','auto'].includes(String(mode))) throw new ApiError(422, 'UNSUPPORTED_CAPABILITY', '思考模式必须为 normal、thinking 或 auto。');
   if(profile==='openai') {
     const {mode:_mode,...rest}=value;
     if(!canThink && (mode==='thinking'||(typeof rest.effort==='string'&&rest.effort!=='none'&&mode!=='normal')))throw new ApiError(422,'UNSUPPORTED_CAPABILITY','该资源未验证思考能力。');
-    if(mode==='normal'){if(canThink)return {...rest,effort:'none'};const {effort:_effort,...plain}=rest;return plain;}
+    if(mode==='normal'){if(canThink)return {...rest,effort:options.normalEffort??'none'};const {effort:_effort,...plain}=rest;return plain;}
     // The desktop sends effort:none when its mode selector is "none". Some
     // OpenAI-compatible gateways reject that value outright (gpt-6.3-astra on
     // StellaIsle: "does not support reasoning effort none"). Resources without
     // verified thinking treat it as the normal path, so omit the value.
     if(!canThink&&rest.effort==='none'){const {effort:_effort,...plain}=rest;return plain;}
+    // Reasoning models on such gateways reject effort "none" too; use the
+    // configured ordinary effort instead of sending an unsupported value.
+    if(options.normalEffort&&rest.effort==='none')return {...rest,effort:options.normalEffort};
     return rest;
   }
   const aliases: Record<string, string> = { minimal:'low', medium:'high', xhigh:'high', ultra:'max' };
@@ -124,10 +127,10 @@ export function nativeResult(response: Record<string, unknown>, terminal?: strin
     providerReportedUsage: usage as Record<string, unknown>, costKind:'UNKNOWN', nativeResponse: response, nativeTerminalEvent: terminal, status: response.status as CanonicalResult['status'] };
 }
 export async function executeNativeResponses(baseUrl: string, key: string, request: CanonicalRequest, modelId: string, signal: AbortSignal,
-  onEvent?: (type: string, event: Record<string, unknown>,signal?:AbortSignal) => Promise<void>,options:{responsesProfile?:ResponsesProfile;canThink?:boolean;timeoutMs?:number}={}): Promise<CanonicalResult> {
+  onEvent?: (type: string, event: Record<string, unknown>,signal?:AbortSignal) => Promise<void>,options:{responsesProfile?:ResponsesProfile;canThink?:boolean;timeoutMs?:number;normalEffort?:'low'}={}): Promise<CanonicalResult> {
   const profile=options.responsesProfile??'deepseek';validateNativeRequest(request,profile);
   const { maxOutputTokens, reasoning:_wireReasoning, ...wire } = request;
-  const reasoning=nativeReasoning(request,options.canThink??true,profile);
+  const reasoning=nativeReasoning(request,options.canThink??true,profile,{normalEffort:options.normalEffort});
   const body = { ...wire, ...nativeToolBoundary(request,profile), input:nativeInput(request.input,profile), model: modelId, ...(Object.keys(reasoning).length||profile==='deepseek'?{reasoning}:{}),
     ...(maxOutputTokens ? { max_output_tokens: Math.min(maxOutputTokens, typeof request.max_output_tokens === 'number' ? request.max_output_tokens : maxOutputTokens) } : {}) };
   const started=performance.now();const encodedBody=JSON.stringify(body);

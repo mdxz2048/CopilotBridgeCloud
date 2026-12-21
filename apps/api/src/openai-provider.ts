@@ -54,7 +54,7 @@ export class OpenAIProvider implements ProviderAdapter {
       if(placeholder&&item?.type==='function_call')throw new ApiError(502,'PROTOCOL_INVALID','上游未遵守禁止工具调用的要求。');
       await onEvent(type,event,eventSignal);
     }:undefined;
-    const result=await executeNativeResponses(this.baseUrl, this.key, wire, modelId, signal, guard, { responsesProfile: 'openai', canThink: this.reasoningModels.includes(modelId),timeoutMs:this.timeoutMs });
+    const result=await executeNativeResponses(this.baseUrl, this.key, wire, modelId, signal, guard, { responsesProfile: 'openai', canThink: this.reasoningModels.includes(modelId),timeoutMs:this.timeoutMs,normalEffort:this.config.normalEffort==='low'?'low':undefined });
     if(placeholder&&result.output.some(item=>item.type==='function_call'||item.type==='custom_tool_call'))throw new ApiError(502,'PROTOCOL_INVALID','上游未遵守禁止工具调用的要求。');
     return result;
   }

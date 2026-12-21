@@ -18,7 +18,18 @@ export async function probeOpenAIResponses(adapter: OpenAIProvider, modelId: str
   let eventCount=0;
   const tool = await adapter.executeNative({model:modelId,input:'Call bridge_probe exactly once with value 1. Do not execute anything.',stream:true,reasoning:{mode:reasoning?'thinking':'normal',...(reasoning?{effort:'low'}:{})},tools:[{type:'function',name:'bridge_probe',parameters:{type:'object',properties:{value:{type:'integer'}},required:['value'],additionalProperties:false}}],maxOutputTokens:512},modelId,AbortSignal.timeout(180000),async()=>{eventCount++;});
   if (tool.status!=='completed' || !eventCount || !tool.output.some(item=>item.type==='function_call'&&item.name==='bridge_probe')) throw new ApiError(502,'PROTOCOL_INVALID','原生 Responses 流式工具检查未完成。');
-  if (reasoning && !tool.output.some(item=>item.type==='reasoning') && !(tool.reasoningTokens && tool.reasoningTokens>0)) throw new ApiError(422,'UNSUPPORTED_CAPABILITY','该检查未证明模型支持思考模式，请关闭思考检查或选择另一模型。');
+  let reasoningVerified=!reasoning || tool.output.some(item=>item.type==='reasoning') || Boolean(tool.reasoningTokens && tool.reasoningTokens>0);
+  let thinkInput=0,thinkOutput=0;
+  if(reasoning&&!reasoningVerified){
+    // Some reasoning models only emit reasoning for substantive prompts, not for
+    // a trivial tool call; verify with a bounded text question at high effort.
+    try{
+      const think=await adapter.executeNative({model:modelId,input:'What is 27*43? Reply with the number only.',stream:false,reasoning:{mode:'thinking',effort:'high'},maxOutputTokens:512},modelId,AbortSignal.timeout(120000));
+      thinkInput=think.inputTokens;thinkOutput=think.outputTokens;
+      reasoningVerified=think.status==='completed'&&(think.output.some(item=>item.type==='reasoning')||Boolean(think.reasoningTokens&&think.reasoningTokens>0));
+    }catch{reasoningVerified=false;}
+  }
+  if (reasoning && !reasoningVerified) throw new ApiError(422,'UNSUPPORTED_CAPABILITY','该检查未证明模型支持思考模式，请关闭思考检查或选择另一模型。');
   let vision=false,visionInput=0,visionOutput=0,visionProbe='unverified';
   try{
     const image=await adapter.executeNative({model:modelId,input:[{role:'user',content:[{type:'input_text',text:'What is the color of this square? Reply with only the English color name.'},{type:'input_image',image_url:redSquare(),detail:'high'}]}],stream:false,reasoning:{mode:'normal'},maxOutputTokens:64},modelId,AbortSignal.timeout(120000));
@@ -26,5 +37,5 @@ export async function probeOpenAIResponses(adapter: OpenAIProvider, modelId: str
     const text=image.output.flatMap(item=>Array.isArray(item.content)?item.content:[]).map(part=>typeof part.text==='string'?part.text:'').join('');
     vision=image.status==='completed'&&/\bred\b/i.test(text);visionProbe=vision?'passed':'unverified';
   }catch{visionProbe='unverified';} // A failed optional image check cannot disable text-only models.
-  return {capabilities:{tools:true,streaming:true,vision,visionProbe,reasoning,reasoningModes:reasoning?['normal','thinking','auto']:['normal'],defaultReasoningMode:reasoning?'auto':'normal',responsesProfile:'openai',evidence:'openai-native-capability-probe'},inputTokens:normal.inputTokens+tool.inputTokens+visionInput,outputTokens:normal.outputTokens+tool.outputTokens+visionOutput};
+  return {capabilities:{tools:true,streaming:true,vision,visionProbe,reasoning,reasoningModes:reasoning?['normal','thinking','auto']:['normal'],defaultReasoningMode:reasoning?'auto':'normal',responsesProfile:'openai',evidence:'openai-native-capability-probe'},inputTokens:normal.inputTokens+tool.inputTokens+thinkInput+visionInput,outputTokens:normal.outputTokens+tool.outputTokens+thinkOutput+visionOutput};
 }
