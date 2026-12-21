@@ -10,7 +10,8 @@ describe('curated Aliyun Bailian catalog',()=>{
     expect(new Set(categories).size).toBe(categories.length);
     expect(bailianModelIds).toContain('qwen4-max');
     expect(bailianModelIds).toContain('deepseek-v4.1-flash-1017');
-    expect(bailianModelPresets).toHaveLength(10);
+    expect(bailianModelIds).toContain('deepseek-v4.1-flash-1214');
+    expect(bailianModelPresets).toHaveLength(11);
   });
   it('declares reasoning only for models verified to emit reasoning output',()=>{
     expect(bailianReasoningModels).toContain('qwen4-max');
@@ -28,6 +29,9 @@ describe('curated Aliyun Bailian catalog',()=>{
     const ref=modelPriceReference('bailian','deepseek-v4.1-flash',defaultMoneyPolicy.prices)!;
     expect(referenceRates(ref,1,[],new Date('2026-10-15T02:00:00Z'))).toMatchObject({inputRate:'20.000000',cachedInputRate:'0.400000',outputRate:'80.000000'});
     expect(referenceRates(ref,1,[],new Date('2026-10-15T14:00:00Z'))).toMatchObject({inputRate:'10.000000',cachedInputRate:'0.200000',outputRate:'40.000000'});
+    const latest=modelPriceReference('bailian','deepseek-v4.1-flash-1214',defaultMoneyPolicy.prices)!;
+    expect(latest.source).toBe('OFFICIAL_BAILIAN');
+    expect(referenceRates(latest,1,[],new Date('2026-10-15T02:00:00Z'))).toMatchObject({inputRate:'20.000000',cachedInputRate:'0.400000',outputRate:'80.000000'});
   });
   it('does not invent prices for unknown Bailian models',()=>{
     expect(findBailianPreset('qwen-imaginary')).toBeUndefined();

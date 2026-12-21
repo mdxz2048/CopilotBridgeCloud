@@ -80,6 +80,14 @@ export const bailianModelPresets: BailianModelPreset[] = [
     ],
   },
   {
+    id: 'deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', category: 'DeepSeek 快速（1214 快照）', reasoning: true, vision: true,
+    contextWindow: 1_000_000, maxOutputTokens: 393_216, sortOrder: 86,
+    periods: [
+      { id: 'offPeak', label: '空闲时段', prices: { input: 1, cached: 0.02, output: 4 } },
+      { id: 'peak', label: '高峰时段', prices: { input: 2, cached: 0.04, output: 8 } },
+    ],
+  },
+  {
     id: 'deepseek-v4-pro-0813', name: 'DeepSeek V4 Pro', category: 'DeepSeek 旗舰', reasoning: true, vision: true,
     contextWindow: 1_000_000, maxOutputTokens: 393_216, sortOrder: 90,
     periods: [
