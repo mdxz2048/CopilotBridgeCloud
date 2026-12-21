@@ -36,3 +36,10 @@
 
 - 已验证：管理 `model-pricing` 返回该模型倍率 0.0676 / revision 1 / 基准含 standard+long_context 两档；`飓星API` 余额 `AVAILABLE` ¥9.9988；模型/实例/权限数据如上；`/api/v1/models` 目录将只含授权模型；Web 新包包含「上游成本 ×」文案且 `/admin`、`/` 200。
 - 未验证：未用真实用户设备/官方 ChatGPT GUI 经 Bridge 发起 `gpt-6.3-astra` 生成与扣费（未修改任何用户钱包）；未做临时账号的公开 HTTPS 端到端计费验收（评分与成本估算由单元测试覆盖）；未验证有效订阅用户在 App 中的实际模型列表刷新（依赖客户端轮询）。
+
+## 2026-12-21 补丁：客户端 reasoning.effort=none 被中转拒绝
+
+- 现象：官方桌面客户端选 `GPT-6.3 Astra`（显示为「无」思考等级）发请求，Cloud 返回 `PROTOCOL_INVALID / 上游不支持此请求格式或能力`。
+- 根因：桌面请求带 `reasoning: {effort:"none", summary:"detailed"}`；App 未设置思考模式时原样转发，Cloud `nativeReasoning`（openai profile、可思考=false）只在 `mode==="normal"` 时剥离 `effort`，无 mode 时把 `effort:"none"` 传给上游。飓星API 上游返回 400：`gpt-6.3-astra does not support reasoning effort "none"; use low, medium, high, xhigh or max`（`local_shell` 工具类型同样不被支持，本请求未包含）。逐项验证 `store:false`、`include`、`prompt_cache_key`、`client_metadata`、`parallel_tool_calls`、`namespace`/`web_search`/`custom` 工具、>272K 等均已通过。
+- 修复：`nativeResponses` 在 openai profile 且 `!canThink` 时剥离 `effort:"none"`（保留 `summary`）；不改变可思考模型及 DeepSeek 行为。commit `0671e54`，API 单元 47 项相关测试通过。
+- 部署：镜像 `bridge-api:astra-0671e54`（`047d6d33298e`）→ `src-api:latest`；回滚 `src-api:astra-7ebc515`（`b55286fe70c3`）。`/health` 200；源码与 `apps/api/dist/server.js` sha256 `1e59401a7f0cf8d5dcbe0b9af6525d58ea1e1a394deefb427fadd4f09cad8a3a` 已同步。
