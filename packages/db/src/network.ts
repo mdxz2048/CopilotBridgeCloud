@@ -87,13 +87,13 @@ export async function expireNetworkEnrollments(database: Database) {
   });
 }
 
-export async function queueInactiveNetworkBindings(database: Database, pilotUsers: string[]) {
+export async function queueInactiveNetworkBindings(database: Database, pilotUsers: string[] | null) {
   return database.transaction(async tx => {
     const invalid = await tx.select({ deviceId: bindings.deviceId }).from(bindings)
       .innerJoin(devices, eq(bindings.deviceId, devices.id)).innerJoin(users, eq(devices.userId, users.id))
       .where(and(inArray(bindings.status, ['BOUND', 'ENROLLING']), or(
         ne(devices.status, 'ACTIVE'), ne(users.status, 'ACTIVE'), ne(bindings.authVersion, devices.authVersion),
-        pilotUsers.length ? notInArray(users.id, pilotUsers) : sql`true`,
+        ...(pilotUsers === null ? [] : [pilotUsers.length ? notInArray(users.id, pilotUsers) : sql`true`]),
       )))
       .orderBy(bindings.updatedAt).limit(100).for('update', { of: bindings, skipLocked: true });
     for (const row of invalid) await queueNetworkRevocation(tx, row.deviceId);

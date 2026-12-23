@@ -31,6 +31,7 @@ import { registerDiagnostics } from './diagnostics.js';
 import { registerFlightRecorder } from './flight-recorder-service.js';
 import { transportRateOptions, transportRateScope } from './transport-rate-limit.js';
 import { requestContext } from './request-log.js';
+import { registerNetworkRoute } from './network-route.js';
 
 export async function createServer() {
   currentBillingMode();
@@ -72,6 +73,7 @@ export async function createServer() {
   await registerGateway(app);
   await registerV2Routes(app);
   await registerV2Admin(app);
+  registerNetworkRoute(app);
   await registerDiagnostics(app);
   return app;
 }

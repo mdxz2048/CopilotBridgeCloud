@@ -93,6 +93,19 @@ export const networkRevocations = pgTable('network_revocations', {
   index('network_revoke_due_idx').on(t.nextAttemptAt).where(sql`${t.completedAt} is null`),
 ]);
 
+// Latest transport route reported by a device's helper (direct / relay / https). One row per device.
+export const networkRouteStatus = pgTable('network_route_status', {
+  deviceId: uuid('device_id').primaryKey().references(() => devices.id, {onDelete: 'cascade'}),
+  userId: uuid('user_id').notNull().references(() => users.id, {onDelete: 'cascade'}),
+  mode: varchar('mode', {length: 16}).notNull(),
+  latencyMs: integer('latency_ms'),
+  measuredAt: timestamp('measured_at', {withTimezone:true}).notNull(),
+  reportedAt: timestamp('reported_at', {withTimezone:true}).notNull().defaultNow(),
+}, t => [
+  check('network_route_mode_valid', sql`${t.mode} in ('direct','relay','https')`),
+  check('network_route_latency_valid', sql`(${t.mode} = 'https' and ${t.latencyMs} is null) or (${t.mode} in ('direct','relay') and ${t.latencyMs} is not null and ${t.latencyMs} >= 0)`),
+]);
+
 export const deviceProofs = pgTable('device_proofs', {
   id: id(), deviceId: uuid('device_id').notNull().references(() => devices.id), jti: uuid('jti').notNull().unique(),
   createdAt: created(),

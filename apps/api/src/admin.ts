@@ -1,7 +1,7 @@
 import { NewPasswordSchema, replacePassword } from './passwords.js';
 import type { FastifyInstance } from 'fastify';
-import { db, auditLogs, billingOrders, devices, models, modelInstances, planModelAccess, plans, providerCredentials, providers, refreshTokens, releases, subscriptions, systemSettings, usageRecords, usageEvents, userModelAccess, users, webSessions, rateCards, rateCardVersions } from '@bridge/db';
-import { and, desc, eq, ilike, sql, ne } from 'drizzle-orm';
+import { db, auditLogs, billingOrders, devices, models, modelInstances, planModelAccess, plans, providerCredentials, providers, refreshTokens, releases, subscriptions, systemSettings, usageRecords, usageEvents, userModelAccess, users, webSessions, rateCards, rateCardVersions, networkBindings, networkRouteStatus } from '@bridge/db';
+import { and, desc, eq, ilike, inArray, sql, ne } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { admin, allowedModels, ApiError, audit, changeDeviceStatus, currentDeviceLimit, currentSubscription, currentUsage } from './core.js';
@@ -161,6 +161,24 @@ export async function registerAdmin(app: FastifyInstance) {
       billingRisks: (await db.select({ pendingReview: sql<number>`count(*) filter (where ${usageEvents.billingStatus} in ('METERING_ERROR','UNRATED') and ${unresolvedBillingReview})`, unpaidRequests: sql<number>`count(*) filter (where ${usageEvents.billingStatus} = 'UNPAID')`, unpaidPoints: sql<number>`coalesce(sum(${usageEvents.pointsRated} - ${usageEvents.pointsCharged}) filter (where ${usageEvents.billingStatus} = 'UNPAID'),0)` }).from(usageEvents).where(eq(usageEvents.userId,id)))[0],
       recentUsage: await db.select().from(usageRecords).where(eq(usageRecords.userId, id)).orderBy(desc(usageRecords.createdAt)).limit(50),
       limits: { accountRpm: limits.accountRpm, deviceRpm: limits.deviceRpm, planRpm: 0, maxDevices: await currentDeviceLimit(id,active?.plan.maxDevices ?? 3), maxConcurrentRequests: null } };
+  });
+
+  // Per-device tsnet binding + last reported transport route for the admin user page.
+  app.get('/api/v1/admin/users/:id/network', async req => {
+    await admin(req);
+    const id = idParam(req.params);
+    const rows = await db.select().from(devices).where(eq(devices.userId, id));
+    if (!rows.length) return { devices: [] };
+    const ids = rows.map(d => d.id);
+    const bindings = await db.select().from(networkBindings).where(inArray(networkBindings.deviceId, ids)).orderBy(desc(networkBindings.createdAt));
+    const routes = await db.select().from(networkRouteStatus).where(inArray(networkRouteStatus.deviceId, ids));
+    return { devices: rows.map(d => {
+      const binding = bindings.find(b => b.deviceId === d.id) ?? null;
+      const route = routes.find(r => r.deviceId === d.id) ?? null;
+      return { id: d.id, deviceName: d.deviceName, platform: d.platform, appVersion: d.appVersion, status: d.status, lastSeenAt: d.lastSeenAt,
+        binding: binding ? { id: binding.id, status: binding.status, stableNodeId: binding.stableNodeId, updatedAt: binding.updatedAt } : null,
+        route: route ? { mode: route.mode, latencyMs: route.latencyMs, measuredAt: route.measuredAt, reportedAt: route.reportedAt } : null };
+    }) };
   });
   app.patch('/api/v1/admin/users/:id', async req => {
     const a = await admin(req); const id = idParam(req.params);
