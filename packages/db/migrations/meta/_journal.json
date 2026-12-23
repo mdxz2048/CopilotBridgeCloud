@@ -134,6 +134,13 @@
       "when": 1793267994736,
       "tag": "0018_gray_senator_kelly",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798005538096,
+      "tag": "0019_network_bindings",
+      "breakpoints": true
     }
   ]
 }

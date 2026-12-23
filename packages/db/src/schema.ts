@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, pgTable, uuid, varchar, text, boolean, integer, numeric, timestamp, jsonb, uniqueIndex, index } from 'drizzle-orm/pg-core';
+import { bigint, pgTable, uuid, varchar, text, boolean, integer, numeric, timestamp, jsonb, uniqueIndex, index, check } from 'drizzle-orm/pg-core';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
 const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -51,6 +51,48 @@ export const devices = pgTable('devices', {
   publicKeyJwk: jsonb('public_key_jwk').$type<{ kty: 'EC'; crv: 'P-256'; x: string; y: string }>(),
   activatedAt: created(), lastSeenAt: timestamp('last_seen_at', { withTimezone: true }), updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [uniqueIndex('devices_user_device_idx').on(t.userId, t.deviceId)]);
+// References the internal devices row, never the installation UUID supplied by a client.
+export const networkBindings = pgTable('network_bindings', {
+  id: id(),
+  deviceId: uuid('device_id').notNull().references(() => devices.id),
+  authVersion: integer('auth_version').notNull(),
+  keyFingerprint: text('key_fingerprint').notNull(),
+  stableNodeId: text('stable_node_id'),
+  status: varchar('status', {length: 16}).notNull().default('ENROLLING'),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at', {withTimezone:true}).notNull().defaultNow(),
+}, t => [
+  uniqueIndex('network_device_live_idx').on(t.deviceId).where(sql`${t.status} != 'REVOKED'`),
+  uniqueIndex('network_node_idx').on(t.stableNodeId),
+  check('network_status_valid', sql`${t.status} in ('ENROLLING','BOUND','REVOKING','REVOKED')`),
+  check('network_bound_node', sql`${t.status} != 'BOUND' or nullif(trim(${t.stableNodeId}), '') is not null`),
+]);
+
+// No plaintext enrollment credentials or bearer tokens are stored here.
+export const networkEnrollments = pgTable('network_enrollments', {
+  id: id(),
+  bindingId: uuid('binding_id').notNull().unique().references(() => networkBindings.id),
+  challengeHash: text('challenge_hash').notNull().unique(),
+  controllerKeyId: text('controller_key_id').unique(),
+  createdAt: created(),
+  expiresAt: timestamp('expires_at', {withTimezone:true}).notNull(),
+  consumedAt: timestamp('consumed_at', {withTimezone:true}),
+}, t => [
+  index('network_pending_expiry_idx').on(t.expiresAt).where(sql`${t.consumedAt} is null`),
+  check('network_expiry_valid', sql`${t.expiresAt} > ${t.createdAt} and ${t.expiresAt} <= ${t.createdAt} + interval '5 minutes'`),
+]);
+
+export const networkRevocations = pgTable('network_revocations', {
+  id: id(),
+  bindingId: uuid('binding_id').notNull().unique().references(() => networkBindings.id),
+  attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', {withTimezone:true}).notNull().defaultNow(),
+  completedAt: timestamp('completed_at', {withTimezone:true}),
+  createdAt: created(),
+}, t => [
+  index('network_revoke_due_idx').on(t.nextAttemptAt).where(sql`${t.completedAt} is null`),
+]);
+
 export const deviceProofs = pgTable('device_proofs', {
   id: id(), deviceId: uuid('device_id').notNull().references(() => devices.id), jti: uuid('jti').notNull().unique(),
   createdAt: created(),

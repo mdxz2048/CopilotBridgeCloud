@@ -1,0 +1,49 @@
+# Test-only fragment under "regions" in derp.yaml. Keep the existing GCP region.
+# Snapshot of DNS and observations on 2026-12-23, not for distribution.
+regions:
+  951:
+    regionid: 951
+    regioncode: mi1
+    regionname: Probe-mi1
+    nodes:
+      - name: 951a
+        regionid: 951
+        hostname: stun.miwifi.com
+        ipv4: 111.206.174.2
+        ipv6: "none"
+        stunport: 3478
+        stunonly: true
+  952:
+    regionid: 952
+    regioncode: mi2
+    regionname: Probe-mi2
+    nodes:
+      - name: 952a
+        regionid: 952
+        hostname: stun.miwifi.com
+        ipv4: 111.206.174.3
+        ipv6: "none"
+        stunport: 3478
+        stunonly: true
+  953:
+    regionid: 953
+    regioncode: bili
+    regionname: Probe-bili
+    nodes:
+      - name: 953a
+        regionid: 953
+        hostname: stun.chat.bilibili.com
+        ipv6: "none"
+        stunport: 3478
+        stunonly: true
+  954:
+    regionid: 954
+    regioncode: hitv
+    regionname: Probe-hitv
+    nodes:
+      - name: 954a
+        regionid: 954
+        hostname: stun.hitv.com
+        ipv6: "none"
+        stunport: 3478
+        stunonly: true

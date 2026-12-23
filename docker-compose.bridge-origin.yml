@@ -1,0 +1,11 @@
+# Optional isolated pilot. Use with the existing compose project and private LAN bind.
+services:
+  bridge-origin:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "${BRIDGE_LAN_IP:?Set Mac LAN IP}:9443:9443"
+    volumes:
+      - ./docker/Caddyfile.bridge-origin:/etc/caddy/Caddyfile:ro
+      - ${BRIDGE_TLS_DIR:?Set dedicated certificate directory}:/run/bridge:ro

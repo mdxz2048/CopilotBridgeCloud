@@ -2,7 +2,9 @@
   "name": "@bridge/db",
   "version": "0.1.0",
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -10,6 +12,16 @@
     "migrate": "drizzle-kit migrate",
     "generate": "drizzle-kit generate"
   },
-  "dependencies": { "drizzle-orm": "^0.44.0", "pg": "^8.16.0" },
-  "devDependencies": { "@types/node": "^22.0.0", "@types/pg": "^8.15.0", "drizzle-kit": "^0.31.0", "typescript": "^5.9.0", "vitest": "^3.2.0" }
+  "dependencies": {
+    "drizzle-orm": "^0.44.0",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "drizzle-kit": "^0.31.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
 }
