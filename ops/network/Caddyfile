@@ -1,0 +1,67 @@
+{
+    admin off
+    auto_https off
+}
+https://enrollment.bridge.internal:14882 {
+    tls /run/edge/entry.crt /run/edge/entry.key {
+        protocols tls1.3
+        client_auth {
+            mode require_and_verify
+            trust_pool file /run/edge/edge-ca.crt
+        }
+    }
+    @control {
+        method POST
+        path /api/v1/network/enroll /api/v1/network/revoke
+    }
+    handle @control {
+        reverse_proxy bridge-network:3002 {
+            header_up Host ai.mddxz.top
+            header_up X-Forwarded-Host ai.mddxz.top
+            header_up -X-Bridge-Node
+        }
+    }
+    handle {
+        respond 404
+    }
+}
+https://ai.mddxz.top:9443 {
+    tls /run/edge/server.crt /run/edge/server.key {
+        protocols tls1.3
+        client_auth {
+            mode require_and_verify
+            trust_pool file /run/edge/gateway-ca.crt
+        }
+    }
+    @health {
+        method GET
+        path /health
+    }
+    handle @health {
+        reverse_proxy api:3001
+    }
+    @confirm {
+        method POST
+        path /api/v1/network/confirm
+    }
+    handle @confirm {
+        reverse_proxy bridge-network:3002
+    }
+    @models expression `({http.request.method} == "GET" && {http.request.uri} == "/v1/models") || ({http.request.method} == "POST" && {http.request.uri} == "/v1/responses")`
+    handle @models {
+        route {
+            forward_auth bridge-network:3002 {
+                uri /internal/authorize
+            }
+            reverse_proxy api:3001 {
+                header_up -X-Bridge-Node
+                header_up -X-Real-IP
+                header_up -Forwarded
+                flush_interval 10ms
+            }
+        }
+    }
+    handle {
+        respond 404
+    }
+}

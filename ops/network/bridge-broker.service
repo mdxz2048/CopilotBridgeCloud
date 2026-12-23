@@ -1,0 +1,21 @@
+[Unit]
+Description=Copilot Bridge network enrollment broker
+After=bridge-net.service tailscaled.service
+[Service]
+EnvironmentFile=/etc/bridge-broker/hosts
+User=bridge-net
+Group=bridge-net
+ExecStart=/usr/bin/python3 /etc/bridge-broker/broker.py
+StateDirectory=bridge-broker
+StateDirectoryMode=0700
+ReadWritePaths=/run/bridge-net
+Restart=on-failure
+RestartSec=10
+UMask=0077
+MemoryMax=96M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+[Install]
+WantedBy=multi-user.target
