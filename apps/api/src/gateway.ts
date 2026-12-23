@@ -55,7 +55,7 @@ export async function registerGateway(app: FastifyInstance) {
         ...catalogPresentation(candidates) };
     }) };
   });
-  app.post('/v1/responses',{bodyLimit:64*1024*1024}, async (req, reply) => {
+  app.post('/v1/responses',{bodyLimit:128*1024*1024}, async (req, reply) => {
     const a = await actor(req, true);
     requestMilestone(req,'authDone');
     beginFlight(req,a.user.id,a.device?.id);

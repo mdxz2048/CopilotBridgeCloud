@@ -34,7 +34,7 @@ flowchart LR
 | 精确 /v1/responses | 128 MiB，client_body_timeout 1200s，proxy_send_timeout 1200s，proxy_read_timeout 1230s | 按阶段验证，代理读超时是相邻读取间隔，并非生成总时限 |
 | 请求与响应缓冲 | 模型入口两者均关闭，Mac 侧 flush_interval -1 | 保持流式上传、增量输出和取消传播 |
 | 上游切换 | proxy_next_upstream error timeout | 不等于 POST 可重放，已经输出的流不能切到备用机续传 |
-| Mac API 容器文件 | 模型正文上限 128 MiB、设备证明时间偏差 180 秒 | 与本地 eb2de38 的 64 MiB、60 秒不同，先对齐生产差异再发布，不直接覆盖 |
+| Mac API 容器文件 | 模型正文上限 128 MiB、设备证明时间偏差 180 秒 | 仓库 eb2de38 原为 64 MiB、60 秒；2026-12-23 已在本地分支把 `/v1/responses` 正文上限对齐为 128 MiB（未部署），设备证明时间偏差仍为 60 秒，需单独决定，不直接覆盖 |
 
 **范围说明** 现有个人 Tailscale 与产品网络分开。Windows 系统 Tailscale 的对照测试不能代替独立 tsnet 的验收。以下域名、端口和策略为目标设计。
 
