@@ -25,6 +25,8 @@ test('network binding survives invalid confirmations and fails closed on revocat
     await expect(confirm('k1','bad')).rejects.toThrow('NETWORK_CHALLENGE_INVALID');
     await confirm('k1');
     await expect(confirm('k1')).rejects.toThrow('NETWORK_BINDING_INVALID');
+    await net.queueInactiveNetworkBindings(db,[user.id]);
+    expect((await pg.query('select status from network_bindings')).rows[0].status).toBe('BOUND');
     await pg.exec("update devices set auth_version=auth_version+1; update devices set status='REVOKED'");
     expect((await pg.query('select status from network_bindings')).rows[0].status).toBe('REVOKING');
     expect((await pg.query('select id from network_revocations')).rows).toHaveLength(1);
@@ -37,5 +39,12 @@ test('network binding survives invalid confirmations and fails closed on revocat
     await pg.exec("update network_enrollments set created_at=now()-interval '3 minutes',expires_at=now()-interval '1 minute' where consumed_at is null");
     expect(await net.expireNetworkEnrollments(db)).toBe(1);
     expect(await net.expireNetworkEnrollments(db)).toBe(0);
+    const [pending]=(await pg.query("select id from network_bindings where status='REVOKING'")).rows;
+    await net.finishNetworkRevocation(db,pending.id);
+    const removed=await net.beginNetworkEnrollment(db,{...who,authVersion:1});
+    await net.queueInactiveNetworkBindings(db,[]);
+    await net.queueInactiveNetworkBindings(db,[]);
+    expect((await pg.query('select status from network_bindings where id=$1',[removed.bindingId])).rows[0].status).toBe('REVOKING');
+    expect((await pg.query('select id from network_revocations where binding_id=$1',[removed.bindingId])).rows).toHaveLength(1);
   } finally {await pg.close()}
 },30000);

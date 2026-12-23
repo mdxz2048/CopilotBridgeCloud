@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import type { db } from './index.js';
 import { devices, users, networkEnrollments as tickets, networkBindings as bindings, networkRevocations as jobs } from './schema.js';
 
@@ -84,6 +84,19 @@ export async function expireNetworkEnrollments(database: Database) {
       .orderBy(tickets.expiresAt).limit(100).for('update',{of:bindings,skipLocked:true});
     for (const row of expired) await queueNetworkRevocation(tx,row.deviceId);
     return expired.length;
+  });
+}
+
+export async function queueInactiveNetworkBindings(database: Database, pilotUsers: string[]) {
+  return database.transaction(async tx => {
+    const invalid = await tx.select({ deviceId: bindings.deviceId }).from(bindings)
+      .innerJoin(devices, eq(bindings.deviceId, devices.id)).innerJoin(users, eq(devices.userId, users.id))
+      .where(and(inArray(bindings.status, ['BOUND', 'ENROLLING']), or(
+        ne(devices.status, 'ACTIVE'), ne(users.status, 'ACTIVE'), ne(bindings.authVersion, devices.authVersion),
+        pilotUsers.length ? notInArray(users.id, pilotUsers) : sql`true`,
+      )))
+      .orderBy(bindings.updatedAt).limit(100).for('update', { of: bindings, skipLocked: true });
+    for (const row of invalid) await queueNetworkRevocation(tx, row.deviceId);
   });
 }
 

@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {and,eq,ne,lte,sql,isNull} from 'drizzle-orm';
 import {db,users,devices,networkBindings as bindings,networkRevocations as jobs,
   beginNetworkEnrollment,recordNetworkGrant,confirmNetworkEnrollment,
-  expireNetworkEnrollments,queueNetworkRevocation,finishNetworkRevocation} from '@bridge/db';
+  expireNetworkEnrollments,queueInactiveNetworkBindings,queueNetworkRevocation,finishNetworkRevocation} from '@bridge/db';
 import {actor} from './core.js';
 import {captureDeviceBody} from './device-proof.js';
 import {readAccess} from './security.js';
@@ -32,15 +32,18 @@ function broker(action:'issue'|'verify'|'revoke',binding:string,node?:string){
     req.on('error',reject);req.end(data);
   });
 }
-const enabled=()=>process.env.NETWORK_ENABLED==='1';
+const enabled=process.env.NETWORK_ENABLED==='1';
+const pilotUsers=(process.env.NETWORK_PILOT_USERS??'').split(',').map(id=>id.trim()).filter(Boolean);
+if(pilotUsers.some(id=>!(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i).test(id)))throw Error('Invalid NETWORK_PILOT_USERS');
 async function identity(req:FastifyRequest){
   const {user,device}=await actor(req,true);
-  if(!device||!enabled())throw Error('disabled');
+  if(!device)throw Error('Missing device');
   return {deviceId:device.id,userId:user.id,authVersion:device.authVersion};
 }
-api.setErrorHandler((err:any,_req,reply)=>{
-  const code=Number(err.statusCode??err.status);
-  console.warn('network_request_failed',err.name,err.code?.toString().slice(0,32));
+api.setErrorHandler((err,_req,reply)=>{
+  const failure=err instanceof Error?err as Error & {statusCode?:number;status?:number;code?:string}:undefined;
+  const code=failure?.statusCode??failure?.status??503;
+  console.warn('network_request_failed',failure?.name,failure?.code?.toString().slice(0,32));
   reply.code(code>=400&&code<500?code:503).send({error:'NETWORK_UNAVAILABLE'});
 });
 api.get('/ready',async()=>{await db.execute(sql`select 1 from network_bindings limit 1`);return {ok:true}});
@@ -58,6 +61,7 @@ const enrolling=new Set<string>();
 api.post('/api/v1/network/enroll',async(req,reply)=>{
   reply.header('cache-control','no-store');
   const who=await identity(req);
+  if(!enabled||!pilotUsers.includes(who.userId))return reply.code(403).send();
   if(enrolling.has(who.deviceId))return reply.code(409).send();
   enrolling.add(who.deviceId);
   try{
@@ -82,6 +86,7 @@ api.post('/api/v1/network/enroll',async(req,reply)=>{
 });
 api.post('/api/v1/network/confirm',async(req,reply)=>{
   const who=await identity(req);
+  if(!enabled||!pilotUsers.includes(who.userId))return reply.code(403).send();
   const node=req.headers['x-bridge-node'];
   const body=req.body as {bindingId:string;challenge:string};
   if(typeof node!=='string'||!/^\d+$/.test(node)||typeof body?.bindingId!=='string'||typeof body.challenge!=='string')return reply.code(400).send();
@@ -98,16 +103,17 @@ api.post('/api/v1/network/confirm',async(req,reply)=>{
 api.get('/internal/authorize',async(req,reply)=>{
   const token=req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
   const node=req.headers['x-bridge-node'],uuid=req.headers['x-device-id'];
-  if(!enabled()||!token||typeof node!=='string'||typeof uuid!=='string')return reply.code(403).send();
+  const denied=()=>reply.header('x-bridge-network-status','binding-rejected').code(403).send();
+  if(!enabled||!token||typeof node!=='string'||typeof uuid!=='string')return denied();
   let auth;
-  try{auth=await readAccess(token)}catch{return reply.code(401).send({code:'TOKEN_EXPIRED'})}
-  if(!auth.deviceId)return reply.code(403).send();
+  try{auth=await readAccess(token)}catch{return reply.code(401).send({error:{code:'TOKEN_EXPIRED',message:'Access token expired.'}})}
+  if(!auth.deviceId||!pilotUsers.includes(auth.userId))return denied();
   const [row]=await db.select({id:bindings.id}).from(bindings)
     .innerJoin(devices,eq(bindings.deviceId,devices.id)).innerJoin(users,eq(devices.userId,users.id))
     .where(and(eq(bindings.status,'BOUND'),eq(bindings.stableNodeId,node),eq(devices.id,auth.deviceId),
       eq(devices.deviceId,uuid),eq(devices.userId,auth.userId),eq(users.status,'ACTIVE'),eq(devices.status,'ACTIVE'),
       eq(bindings.authVersion,devices.authVersion),eq(devices.authVersion,auth.deviceVersion??0)));
-  return reply.code(row?204:403).send();
+  return row?reply.code(204).send():denied();
 });
 api.post('/api/v1/network/revoke',async(req,reply)=>{
   const who=await identity(req);
@@ -122,7 +128,9 @@ api.post('/api/v1/network/revoke',async(req,reply)=>{
 async function sweep(){
   try{
     await expireNetworkEnrollments(db);
-    const due=await db.select().from(jobs).where(and(isNull(jobs.completedAt),lte(jobs.nextAttemptAt,new Date()))).limit(20);
+    await queueInactiveNetworkBindings(db,enabled?pilotUsers:[]);
+    const due=await db.select().from(jobs).where(and(isNull(jobs.completedAt),lte(jobs.nextAttemptAt,new Date())))
+      .orderBy(jobs.nextAttemptAt).limit(20);
     for(const job of due){
       try{await revoke(job.bindingId)}catch{
         await db.update(jobs).set({attempts:job.attempts+1,nextAttemptAt:new Date(Date.now()+Math.min(300000,10000*2**job.attempts))}).where(eq(jobs.id,job.id));

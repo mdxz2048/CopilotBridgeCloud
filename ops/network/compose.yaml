@@ -1,0 +1,43 @@
+name: bridge-net-sidecars
+
+services:
+  bridge-network:
+    image: ${BRIDGE_API_IMAGE:?Set the tested API image digest}
+    command: [node, apps/api/dist/network-service.js]
+    env_file: ${NETWORK_ENV_FILE:?Set the protected network service environment file}
+    volumes:
+      - ${CONTROL_CERT_DIR:?Set the Mac broker client certificate directory}:/run/control:ro
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3002/ready', {signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: &logging
+      driver: json-file
+      options: {max-size: 5m, max-file: '2'}
+    networks: [app, uplink]
+
+  bridge-network-edge:
+    image: ${BRIDGE_CADDY_IMAGE:?Set the tested Caddy image digest}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${EDGE_CERT_DIR:?Set the edge certificate directory}:/run/edge:ro
+    ports:
+      - "${LAN_ADDR:?Set the reserved Mac LAN address}:9443:9443"
+      - "${MAC_ADDR:?Set the Mac management Tailscale address}:14882:14882"
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+    networks: [app, uplink]
+
+networks:
+  app:
+    external: true
+    name: ${BRIDGE_APP_NETWORK:-ai-bridge-prod_default}
+  uplink:
+    external: true
+    name: ${BRIDGE_UPLINK_NETWORK:-bridge-uplink}
