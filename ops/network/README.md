@@ -6,7 +6,7 @@ Mac 上的 `bridge-network` 负责登录设备的注册、确认与撤销。`bri
 
 1. 使用 `packages/db/migrations/0019_network_bindings.sql`，先备份、确认 Drizzle 迁移记录，再按数据库标准流程部署。2026-12-23 的 Mac 生产库已经应用 `0019`。现有生产实例可先做只读核对。
 2. 在 CI 或测试环境用仓库 `Dockerfile` 的 `api` target 构建同一 Git 提交的镜像。镜像包含 `apps/api/dist/network-service.js`。使用验证过的 API 和 Caddy 镜像 digest。确认 Mac 的 `LAN_ADDR` 有 DHCP 保留，并核对 GCP、Mac、Pi 的证书 SAN、EKU、信任链和有效期。
-3. 将证书和环境文件放在仓库外的私有目录。Compose 插值环境需要 `BRIDGE_API_IMAGE`、`BRIDGE_CADDY_IMAGE`、`NETWORK_ENV_FILE`、`CONTROL_CERT_DIR`、`EDGE_CERT_DIR`、`LAN_ADDR` 和 `MAC_ADDR`。`NETWORK_ENV_FILE` 权限用 `0600`，包含 `DATABASE_URL`、`ACCESS_SECRET`、`PUBLIC_BASE_URL`、随机占位 `REFRESH_TOKEN_PEPPER` 和 `PROVIDER_MASTER_KEY`、`BROKER_ADDR`、`GATEWAY_ID`、`GATEWAY_IP`、`NETWORK_ENABLED`、`NETWORK_PILOT_USERS`。后两项用 `1` 和逗号分隔的账号 UUID 开启试点。空名单拒绝产品网注册与转发，撤销仍可用。
+3. 将证书和环境文件放在仓库外的私有目录。Compose 插值环境需要 `BRIDGE_API_IMAGE`、`BRIDGE_CADDY_IMAGE`、`NETWORK_ENV_FILE`、`CONTROL_CERT_DIR`、`EDGE_CERT_DIR`、`LAN_ADDR` 和 `MAC_ADDR`。`NETWORK_ENV_FILE` 权限用 `0600`，包含 `DATABASE_URL`、`ACCESS_SECRET`、`PUBLIC_BASE_URL`、随机占位 `REFRESH_TOKEN_PEPPER` 和 `PROVIDER_MASTER_KEY`、`BROKER_ADDR`、`GATEWAY_ID`、`GATEWAY_IP`、`NETWORK_ENABLED`。`NETWORK_ENABLED=1` 启用接入，`NETWORK_PILOT_USERS=*` 或省略名单允许所有账号下已验证且开启 Headscale 的终端。若仍需限制试点，显式填写逗号分隔的账号 UUID。显式空名单拒绝注册和转发，撤销仍可用。
 4. 确认生产应用 Docker 网络上有 `api` 别名，并准备独立非 `internal` 的 `bridge-uplink`。两个 sidecar 都连接这两个网络。Mac 使用 `docker compose --env-file /path/to/compose.env -f ops/network/compose.yaml config --quiet` 检查配置。检查现有 sidecar 是否占用了相同名称别名和端口。对已有环境安排明确的切换窗口，避免启动第二套抢占 `9443` 和 `14882`。
 5. 在新测试环境使用同一 Compose 参数执行 `up -d --wait`。生产替换时先保留旧容器配置、镜像 digest、挂载目录和反向切换步骤，再替换 sidecar。Compose healthcheck 只检查数据库连通性和试点表。还要实测 GCP 入口到 Mac 的 mTLS、Pi 到 Mac 的 mTLS、专用账号 enroll/confirm、真实模型 SSE、撤销和普通 HTTPS。
 

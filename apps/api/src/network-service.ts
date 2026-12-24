@@ -33,7 +33,7 @@ function broker(action:'issue'|'verify'|'revoke',binding:string,node?:string){
   });
 }
 const enabled=process.env.NETWORK_ENABLED==='1';
-const pilotRaw=(process.env.NETWORK_PILOT_USERS??'').split(',').map(id=>id.trim()).filter(Boolean);
+const pilotRaw=(process.env.NETWORK_PILOT_USERS??'*').split(',').map(id=>id.trim()).filter(Boolean);
 const pilotAll=pilotRaw.includes('*');
 const pilotUsers=pilotAll?[]:pilotRaw;
 if(pilotUsers.some(id=>!(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i).test(id)))throw Error('Invalid NETWORK_PILOT_USERS');
@@ -41,7 +41,7 @@ const pilotAllowed=(userId:string)=>pilotAll||pilotUsers.includes(userId);
 async function identity(req:FastifyRequest){
   const {user,device}=await actor(req,true);
   if(!device)throw Error('Missing device');
-  return {deviceId:device.id,userId:user.id,authVersion:device.authVersion};
+  return {deviceId:device.id,userId:user.id,authVersion:device.authVersion,networkEnabled:device.networkEnabled};
 }
 api.setErrorHandler((err,_req,reply)=>{
   const failure=err instanceof Error?err as Error & {statusCode?:number;status?:number;code?:string}:undefined;
@@ -64,7 +64,7 @@ const enrolling=new Set<string>();
 api.post('/api/v1/network/enroll',async(req,reply)=>{
   reply.header('cache-control','no-store');
   const who=await identity(req);
-  if(!enabled||!pilotAllowed(who.userId))return reply.code(403).send();
+  if(!enabled||!pilotAllowed(who.userId)||!who.networkEnabled)return reply.code(403).send();
   if(enrolling.has(who.deviceId))return reply.code(409).send();
   enrolling.add(who.deviceId);
   try{
@@ -76,9 +76,16 @@ api.post('/api/v1/network/enroll',async(req,reply)=>{
     }
     const ticket=await beginNetworkEnrollment(db,who);
     try{
-      const grant=await broker('issue',ticket.bindingId);
-      if(!grant.id||!grant.key)throw Error('empty grant');
-      await recordNetworkGrant(db,ticket.bindingId,grant.id);
+      const grant=await db.transaction(async tx=>{
+        // Serialize grant creation with removal so the worker can revoke every issued key.
+        const [pending]=await tx.select({id:bindings.id}).from(bindings)
+          .where(and(eq(bindings.id,ticket.bindingId),eq(bindings.status,'ENROLLING'))).for('update');
+        if(!pending)throw Error('Enrollment cancelled');
+        const grant=await broker('issue',ticket.bindingId);
+        if(!grant.id||!grant.key)throw Error('empty grant');
+        await recordNetworkGrant(tx,ticket.bindingId,grant.id);
+        return grant;
+      });
       return {bindingId:ticket.bindingId,challenge:ticket.challenge,key:grant.key,
         gateway:process.env.GATEWAY_IP,gatewayId:process.env.GATEWAY_ID};
     }catch(e){
@@ -89,7 +96,7 @@ api.post('/api/v1/network/enroll',async(req,reply)=>{
 });
 api.post('/api/v1/network/confirm',async(req,reply)=>{
   const who=await identity(req);
-  if(!enabled||!pilotAllowed(who.userId))return reply.code(403).send();
+  if(!enabled||!pilotAllowed(who.userId)||!who.networkEnabled)return reply.code(403).send();
   const node=req.headers['x-bridge-node'];
   const body=req.body as {bindingId:string;challenge:string};
   if(typeof node!=='string'||!/^\d+$/.test(node)||typeof body?.bindingId!=='string'||typeof body.challenge!=='string')return reply.code(400).send();
@@ -115,7 +122,8 @@ api.get('/internal/authorize',async(req,reply)=>{
     .innerJoin(devices,eq(bindings.deviceId,devices.id)).innerJoin(users,eq(devices.userId,users.id))
     .where(and(eq(bindings.status,'BOUND'),eq(bindings.stableNodeId,node),eq(devices.id,auth.deviceId),
       eq(devices.deviceId,uuid),eq(devices.userId,auth.userId),eq(users.status,'ACTIVE'),eq(devices.status,'ACTIVE'),
-      eq(bindings.authVersion,devices.authVersion),eq(devices.authVersion,auth.deviceVersion??0)));
+      eq(devices.networkEnabled,true),eq(bindings.authVersion,devices.authVersion),
+      eq(devices.authVersion,auth.deviceVersion??0)));
   return row?reply.code(204).send():denied();
 });
 api.post('/api/v1/network/revoke',async(req,reply)=>{

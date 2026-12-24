@@ -1,6 +1,7 @@
 import { NewPasswordSchema, replacePassword } from './passwords.js';
 import type { FastifyInstance } from 'fastify';
 import { db, auditLogs, billingOrders, devices, models, modelInstances, planModelAccess, plans, providerCredentials, providers, refreshTokens, releases, subscriptions, systemSettings, usageRecords, usageEvents, userModelAccess, users, webSessions, rateCards, rateCardVersions, networkBindings, networkRouteStatus } from '@bridge/db';
+import { queueNetworkRevocation } from '@bridge/db';
 import { and, desc, eq, ilike, inArray, sql, ne } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -175,10 +176,30 @@ export async function registerAdmin(app: FastifyInstance) {
     return { devices: rows.map(d => {
       const binding = bindings.find(b => b.deviceId === d.id) ?? null;
       const route = routes.find(r => r.deviceId === d.id) ?? null;
-      return { id: d.id, deviceName: d.deviceName, platform: d.platform, appVersion: d.appVersion, status: d.status, lastSeenAt: d.lastSeenAt,
+      return { id: d.id, deviceId: d.deviceId, deviceName: d.deviceName, platform: d.platform, appVersion: d.appVersion,
+        status: d.status, lastSeenAt: d.lastSeenAt, networkEnabled: d.networkEnabled,
         binding: binding ? { id: binding.id, status: binding.status, stableNodeId: binding.stableNodeId, updatedAt: binding.updatedAt } : null,
         route: route ? { mode: route.mode, latencyMs: route.latencyMs, measuredAt: route.measuredAt, reportedAt: route.reportedAt } : null };
     }) };
+  });
+  app.patch('/api/v1/admin/users/:id/devices/:deviceId/network', async req => {
+    const a = await admin(req);
+    const params = z.object({ id: z.uuid(), deviceId: z.uuid() }).parse(req.params);
+    const { action } = z.object({ action: z.enum(['remove', 'disable', 'enable']) }).strict().parse(req.body);
+    return db.transaction(async tx => {
+      const [device] = await tx.select({ id: devices.id }).from(devices)
+        .where(and(eq(devices.id, params.deviceId), eq(devices.userId, params.id))).for('update');
+      if (!device) throw new ApiError(404, 'NOT_FOUND');
+      if (action !== 'remove') {
+        await tx.update(devices).set({ networkEnabled: action === 'enable' }).where(eq(devices.id, device.id));
+      }
+      if (action !== 'enable') await queueNetworkRevocation(tx, device.id);
+      await tx.insert(auditLogs).values({
+        actorId: a.user.id, action: 'DEVICE_NETWORK_' + action.toUpperCase(),
+        targetType: 'DEVICE', targetId: device.id, metadata: { userId: params.id },
+      });
+      return { ok: true };
+    });
   });
   app.patch('/api/v1/admin/users/:id', async req => {
     const a = await admin(req); const id = idParam(req.params);

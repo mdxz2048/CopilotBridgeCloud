@@ -46,5 +46,14 @@ test('network binding survives invalid confirmations and fails closed on revocat
     await net.queueInactiveNetworkBindings(db,[]);
     expect((await pg.query('select status from network_bindings where id=$1',[removed.bindingId])).rows[0].status).toBe('REVOKING');
     expect((await pg.query('select id from network_revocations where binding_id=$1',[removed.bindingId])).rows).toHaveLength(1);
+    await net.finishNetworkRevocation(db,removed.bindingId);
+    const disabled=await net.beginNetworkEnrollment(db,{...who,authVersion:1});
+    await pg.exec('update devices set network_enabled=false');
+    await expect(net.beginNetworkEnrollment(db,{...who,authVersion:1})).rejects.toThrow('NETWORK_DEVICE_UNAVAILABLE');
+    await net.queueInactiveNetworkBindings(db,null);
+    expect(await net.finishNetworkRevocation(db,disabled.bindingId)).toBe(true);
+    expect((await pg.query('select status from devices')).rows[0].status).toBe('ACTIVE');
+    await pg.exec('update devices set network_enabled=true');
+    await expect(net.beginNetworkEnrollment(db,{...who,authVersion:1})).resolves.toHaveProperty('bindingId');
   } finally {await pg.close()}
 },30000);

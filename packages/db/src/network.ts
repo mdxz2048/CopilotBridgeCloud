@@ -12,7 +12,8 @@ async function lockDevice(tx: Tx, identity: Identity) {
   const [row] = await tx.select({key: devices.publicKeyJwk}).from(devices)
     .innerJoin(users, eq(users.id, devices.userId))
     .where(and(eq(devices.id, identity.deviceId), eq(devices.userId, identity.userId),
-      eq(devices.authVersion, identity.authVersion), eq(devices.status,'ACTIVE'), eq(users.status,'ACTIVE')))
+      eq(devices.authVersion, identity.authVersion), eq(devices.status,'ACTIVE'), eq(devices.networkEnabled,true),
+      eq(users.status,'ACTIVE')))
     .for('update', {of: devices});
   if (!row?.key) throw new Error('NETWORK_DEVICE_UNAVAILABLE');
   const {crv,kty,x,y} = row.key;
@@ -36,7 +37,7 @@ export function beginNetworkEnrollment(database: Database, identity: Identity) {
 }
 
 // The broker supplies an opaque controller key ID, never the pre-auth secret.
-export async function recordNetworkGrant(database: Database,bindingId: string,controllerKeyId: string) {
+export async function recordNetworkGrant(database: Database | Tx,bindingId: string,controllerKeyId: string) {
   if (!controllerKeyId.trim()) throw new Error('NETWORK_BAD_GRANT');
   const [ticket]=await database.update(tickets).set({controllerKeyId}).where(and(
     eq(tickets.bindingId,bindingId), isNull(tickets.controllerKeyId), isNull(tickets.consumedAt),
@@ -92,7 +93,8 @@ export async function queueInactiveNetworkBindings(database: Database, pilotUser
     const invalid = await tx.select({ deviceId: bindings.deviceId }).from(bindings)
       .innerJoin(devices, eq(bindings.deviceId, devices.id)).innerJoin(users, eq(devices.userId, users.id))
       .where(and(inArray(bindings.status, ['BOUND', 'ENROLLING']), or(
-        ne(devices.status, 'ACTIVE'), ne(users.status, 'ACTIVE'), ne(bindings.authVersion, devices.authVersion),
+        ne(devices.status, 'ACTIVE'), eq(devices.networkEnabled, false), ne(users.status, 'ACTIVE'),
+        ne(bindings.authVersion, devices.authVersion),
         ...(pilotUsers === null ? [] : [pilotUsers.length ? notInArray(users.id, pilotUsers) : sql`true`]),
       )))
       .orderBy(bindings.updatedAt).limit(100).for('update', { of: bindings, skipLocked: true });
