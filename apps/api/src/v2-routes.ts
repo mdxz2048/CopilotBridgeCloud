@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { aiRequests, db, devices, providerAccountCredentials, providerAccounts, providers, referralRewards, referrals, refreshTokens, usageEvents, walletTransactions, wallets } from '@bridge/db';
+import { costReservations, aiRequests, db, devices, providerAccountCredentials, providerAccounts, providers, referralRewards, referrals, refreshTokens, usageEvents, walletTransactions, wallets } from '@bridge/db';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { actor, allowedModels, ApiError, audit, changeDeviceStatus, currentSubscription, currentUsage } from './core.js';
@@ -144,7 +144,9 @@ export async function registerV2Routes(app: FastifyInstance) {
     const [event] = await db.select({ inputTokens: usageEvents.inputTokens, outputTokens: usageEvents.outputTokens, cachedInputTokens: usageEvents.cachedInputTokens,
       reasoningTokens: usageEvents.reasoningTokens, pointsRated: usageEvents.pointsRated, pointsCharged: usageEvents.pointsCharged,
       billingStatus: usageEvents.billingStatus, rateCardVersionId: usageEvents.rateCardVersionId }).from(usageEvents).where(eq(usageEvents.requestId, id)).limit(1);
-    return { request, usage: event ?? null, wallet: await walletSummary(a.user.id) };
+    const [hold]=event?[]:await db.select({billingStatus:costReservations.state,reservedPoints:costReservations.held})
+      .from(costReservations).where(and(eq(costReservations.requestId,request.id),eq(costReservations.userId,a.user.id),inArray(costReservations.state,['PENDING','REVIEW'])));
+    return { request, usage: event ?? null, ...(hold?{settlement:{...hold,reservedPoints:hold.billingStatus==='PENDING'?hold.reservedPoints:0}}:{}), wallet: await walletSummary(a.user.id) };
   });
   app.get('/api/v1/usage/responses/:id', async req => {
     const a = await actor(req);
@@ -155,6 +157,8 @@ export async function registerV2Routes(app: FastifyInstance) {
     const [event] = await db.select({ inputTokens: usageEvents.inputTokens, outputTokens: usageEvents.outputTokens, cachedInputTokens: usageEvents.cachedInputTokens,
       reasoningTokens: usageEvents.reasoningTokens, pointsRated: usageEvents.pointsRated, pointsCharged: usageEvents.pointsCharged,
       billingStatus: usageEvents.billingStatus, rateCardVersionId: usageEvents.rateCardVersionId }).from(usageEvents).where(eq(usageEvents.requestId, request.id)).limit(1);
-    return { request, usage: event ?? null, wallet: await walletSummary(a.user.id) };
+    const [hold]=event?[]:await db.select({billingStatus:costReservations.state,reservedPoints:costReservations.held})
+      .from(costReservations).where(and(eq(costReservations.requestId,request.id),eq(costReservations.userId,a.user.id),inArray(costReservations.state,['PENDING','REVIEW'])));
+    return { request, usage: event ?? null, ...(hold?{settlement:{...hold,reservedPoints:hold.billingStatus==='PENDING'?hold.reservedPoints:0}}:{}), wallet: await walletSummary(a.user.id) };
   });
 }

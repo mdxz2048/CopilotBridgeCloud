@@ -16,6 +16,7 @@ import { currentBillingMode, type BillingMode } from './billing-mode.js';
 import { integrationMockAllowed } from './logic.js';
 import { CopilotFailure } from './copilot-provider.js';
 import { upstreamBalance } from './money-policy.js';
+import {ASTRA,STELLAR_PROVIDER} from './supplier-receipts.js';
 import {ensureManagedModelRate} from './managed-pricing.js';
 import { currentUsage } from './core.js';
 import { requestContext,requestCounts,requestMilestone,requestNativeMetrics } from './request-log.js';
@@ -109,7 +110,12 @@ export async function registerGateway(app: FastifyInstance) {
     const meteredMock = ent.provider.code === 'MOCK' && mode === 'SHADOW' && integrationMockAllowed(ent.provider.code, a.user.email,
       process.env.INTEGRATION_MOCK_ENABLED === 'true', process.env.INTEGRATION_MOCK_TEST_EMAIL);
     const settlementMode = mode !== 'OFF' && (ent.provider.code !== 'MOCK' || meteredMock) ? mode : null;
-    if (ent.usage.moneyEnabled && !connection) await ensureManagedModelRate(ent.provider.id,ent.model.id,ent.model.providerModelId,ent.provider.code);
+    const managed=ent.usage.moneyEnabled&&!connection
+      ?await ensureManagedModelRate(ent.provider.id,ent.model.id,ent.model.providerModelId,ent.provider.code):undefined;
+    const pricing=managed?.pricing;
+    const actual=pricing?.pricingMode==='ACTUAL'?{multiplier:pricing.costMultiplier,revision:pricing.revision}:undefined;
+    if(actual&&(ent.provider.code!==STELLAR_PROVIDER||ent.model.providerModelId!==ASTRA||
+      !('supportsReceipts' in adapter&&adapter.supportsReceipts)))throw new ApiError(503,'RATE_CARD_UNAVAILABLE');
     const v2Rate = settlementMode === 'ENFORCED' ? (await preflightPoints(a.user.id, ent.provider.id, ent.model.id, billingPolicy)).rate
       : settlementMode === 'SHADOW' ? await activeRateVersion(ent.provider.id, ent.model.id, billingPolicy) : null;
     if (settlementMode === 'SHADOW' && !v2Rate) throw new ApiError(503, 'RATE_CARD_UNAVAILABLE');
@@ -165,6 +171,7 @@ export async function registerGateway(app: FastifyInstance) {
     const timeout = native?undefined:setTimeout(() => controller.abort(), ent.provider.timeoutMs);
     let ended = false;
     let clientDisconnected = false;
+    let receiptId:string|undefined;
     let observedResult: CanonicalResult | undefined;
     let copilotStreamOpened = false;
     let observedTextDelta = false;
@@ -234,7 +241,7 @@ export async function registerGateway(app: FastifyInstance) {
       upstreamAttempted = true;
       requestMilestone(req,'upstreamStarted');requestCounts(req,{upstreamAttemptCount:1});
       let result = native && adapter.executeNative
-        ? await adapter.executeNative(body,ent.model.providerModelId,controller.signal,body.stream?onNativeEvent:undefined)
+        ? await adapter.executeNative(body,ent.model.providerModelId,controller.signal,body.stream?onNativeEvent:undefined,id=>{receiptId=id;})
         : !connection && existing?.modelId === ent.model.id && existing.providerSessionId
         ? await adapter.resumeSession(body, ent.model.providerModelId, existing.providerSessionId, controller.signal, onTextDelta)
         : await adapter.createResponse(body, ent.model.providerModelId, controller.signal, onTextDelta);
@@ -262,6 +269,7 @@ export async function registerGateway(app: FastifyInstance) {
       const total = result.inputTokens + result.outputTokens;
       const credit = usageCredit(total, weight);
       const event = v2RequestId && settlementMode ? await settleAiRequest(v2RequestId, clientDisconnected ? 'CLIENT_DISCONNECTED' : result.status==='failed'?'PROVIDER_ERROR':'COMPLETED', {
+        actual:actual&&{...actual,supplierId:result.supplierRequestId},
         costAudit:await costObservation?.finish(result),
         usageUnavailable:result.usageUnavailable,
         usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedInputTokens: result.cachedInputTokens,
@@ -287,7 +295,7 @@ export async function registerGateway(app: FastifyInstance) {
         ? { points: event.pointsCharged, points_rated: event.pointsRated, points_charged: event.pointsCharged,
           remaining_points: balance, request_id: v2RequestId, billing_mode: settlementMode! } : undefined);
       Object.assign(response.usage,{ points_per_rmb:10000, cost_rmb:(event?.pointsCharged??0)/10000, remaining_rmb:balance/10000,
-        billing_status:event?.billingStatus, balance_warning:balance <= 0, settlement_pending:event?.billingStatus==='UNPAID', ...(result.usageUnavailable?{usage_unavailable:true}:{}),
+        billing_status:event?.billingStatus, balance_warning:balance <= 0, settlement_pending:['UNPAID','PENDING','REVIEW'].includes(event?.billingStatus??''),...(event?.billingStatus==='PENDING'?{reserved_rmb:event.pointsRated/10000}:{}), ...(result.usageUnavailable?{usage_unavailable:true}:{}),
         period_limit_rmb:latestUsage.rmbLimit, period_used_rmb:latestUsage.rmbUsed, money_enabled:latestUsage.moneyEnabled,
         limits:{account_rpm:0,device_rpm:0,plan_rpm:0} });
       recordFlight(req,'response',response);
@@ -348,8 +356,9 @@ export async function registerGateway(app: FastifyInstance) {
           await settleAiRequest(v2RequestId, clientDisconnected ? 'CLIENT_DISCONNECTED' : 'PROVIDER_ERROR', observedResult ? {
             usage: { inputTokens: observedResult.inputTokens, outputTokens: observedResult.outputTokens, cachedInputTokens: observedResult.cachedInputTokens,
               reasoningTokens: observedResult.reasoningTokens, imageInput: observedResult.imageInput, imageOutput: observedResult.imageOutput, toolCalls: observedResult.toolCalls },
+            actual:actual&&{...actual,supplierId:observedResult.supplierRequestId},
             providerReportedUsage: observedResult.providerReportedUsage,costAudit:failureAudit,
-          } : { costAudit:failureAudit, usageUnavailable: interruptedStreamUsageUnavailable(observedTextDelta, Boolean(observedResult))
+          } : { actual:actual&&receiptId?{...actual,supplierId:receiptId}:undefined,costAudit:failureAudit, usageUnavailable: interruptedStreamUsageUnavailable(observedTextDelta, Boolean(observedResult))
             || (error instanceof ApiError && error.code==='PROVIDER_USAGE_UNAVAILABLE')
             || (upstreamAttempted && (controller.signal.aborted || (error instanceof ApiError && (error.code==='GATEWAY_TIMEOUT'||(error.code==='PROTOCOL_INVALID' && error.status>=500))) || (!(error instanceof ApiError) && !(error instanceof CopilotFailure)))) }, settlementMode!);
         } catch (settlementError) { req.log.error({ settlementErrorType: settlementError instanceof Error ? settlementError.name : 'UnknownError', requestId: v2RequestId }, 'V2 settlement failed'); }

@@ -127,7 +127,7 @@ export function nativeResult(response: Record<string, unknown>, terminal?: strin
     providerReportedUsage: usage as Record<string, unknown>, costKind:'UNKNOWN', nativeResponse: response, nativeTerminalEvent: terminal, status: response.status as CanonicalResult['status'] };
 }
 export async function executeNativeResponses(baseUrl: string, key: string, request: CanonicalRequest, modelId: string, signal: AbortSignal,
-  onEvent?: (type: string, event: Record<string, unknown>,signal?:AbortSignal) => Promise<void>,options:{responsesProfile?:ResponsesProfile;canThink?:boolean;timeoutMs?:number;normalEffort?:'low'}={}): Promise<CanonicalResult> {
+  onEvent?: (type: string, event: Record<string, unknown>,signal?:AbortSignal) => Promise<void>,options:{responsesProfile?:ResponsesProfile;canThink?:boolean;timeoutMs?:number;normalEffort?:'low';onReceiptId?:(id:string)=>void}={}): Promise<CanonicalResult> {
   const profile=options.responsesProfile??'deepseek';validateNativeRequest(request,profile);
   const { maxOutputTokens, reasoning:_wireReasoning, ...wire } = request;
   const reasoning=nativeReasoning(request,options.canThink??true,profile,{normalEffort:options.normalEffort});
@@ -140,13 +140,15 @@ export async function executeNativeResponses(baseUrl: string, key: string, reque
   try {
   const response = await fetch(`${baseUrl.replace(/\/$/,'')}/responses`, { method:'POST', headers:{ Authorization:`Bearer ${key}`, 'Content-Type':'application/json' }, body:encodedBody, signal:deadline.signal });
   deadline.headersReceived();
+  const supplierRequestId=response.headers.get('x-oneapi-request-id') ?? undefined;
+  if(response.ok&&supplierRequestId)options.onReceiptId?.(supplierRequestId);
   metrics.upstreamHeadersMs=elapsed();
   if (!response.ok) {
     let code:string|undefined;
     if(profile==='openai'&&response.status===429){try{const error=await response.json() as {error?:{code?:string}};code=error.error?.code;}catch{}}
     if(!response.bodyUsed)await response.body?.cancel();throw providerHttpFailure(response.status,code);
   }
-  if (!request.stream) {const json=await response.text();metrics.responseBytes=Buffer.byteLength(json);metrics.upstreamTerminalMs=elapsed();return Object.assign(nativeResult(JSON.parse(json) as Record<string,unknown>),{nativeMetrics:metrics});}
+  if (!request.stream) {const json=await response.text();metrics.responseBytes=Buffer.byteLength(json);metrics.upstreamTerminalMs=elapsed();return Object.assign(nativeResult(JSON.parse(json) as Record<string,unknown>),{nativeMetrics:metrics,supplierRequestId});}
   if (!response.body) throw new ApiError(502,'PROTOCOL_INVALID');
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let terminal: CanonicalResult | undefined;
   const consume = async (block: string) => {
@@ -181,7 +183,7 @@ export async function executeNativeResponses(baseUrl: string, key: string, reque
     }
     if (buffer.trim()) await consume(buffer);
     if (!terminal) throw new ApiError(502,'PROTOCOL_INVALID','上游流未正常终止。');
-    return Object.assign(terminal,{nativeMetrics:metrics});
+    return Object.assign(terminal,{nativeMetrics:metrics,supplierRequestId});
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
   }catch(error){if(deadline.signal.aborted&&deadline.signal.reason instanceof ApiError)throw deadline.signal.reason;throw error;}
   finally{deadline.dispose();}

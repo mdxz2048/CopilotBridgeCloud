@@ -1,4 +1,4 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {balanceWindow,beginCostObservation,estimatedDeepSeekCost} from './cost-observation.js';
 import type {ProviderAdapter} from './provider.js';
 
@@ -12,6 +12,12 @@ describe('supplier cost observations',()=>{
   expect(balanceWindow(b('1'),b('.9'))).toEqual([{currency:'CNY',netDecrease:.1}]);
   expect(balanceWindow(b('1'),b('2'))).toEqual([{currency:'CNY',netDecrease:-1}]);
   expect(balanceWindow(b('1'),null)).toEqual([]);
+ });
+ it('does not query the account balance on either side of a request',async()=>{
+  const balance=vi.fn();
+  const observation=await beginCostObservation({balance,costEstimateProfile:'stellaisle'} as unknown as ProviderAdapter,'gpt-6.3-astra',false);
+  await observation.finish({inputTokens:10,outputTokens:5,costKind:'UNKNOWN',output:[]});
+  expect(balance).not.toHaveBeenCalled();
  });
  it('unsupported balance endpoints and missing vendor prices stay unknown',async()=>{
   const observation=await beginCostObservation({} as ProviderAdapter,'gpt-6-sol',false);

@@ -330,3 +330,16 @@ export const userFeedback = pgTable('user_feedback', {
   createdAt: created(), updatedAt: timestamp('updated_at', {withTimezone:true}).notNull().defaultNow(),
 }, t => [uniqueIndex('user_feedback_client_idx').on(t.userId,t.clientId),
   index('user_feedback_user_date_idx').on(t.userId,t.createdAt), index('user_feedback_status_date_idx').on(t.status,t.createdAt)]);
+
+// One durable reservation per Cloud request. Final usage events remain append-only.
+export const costReservations = pgTable('cost_reservations', {
+  requestId: uuid('request_id').primaryKey().references(()=>aiRequests.id),
+  userId: uuid('user_id').notNull().references(()=>users.id),
+  providerId: uuid('provider_id').notNull().references(()=>providers.id),
+  supplierId: text('supplier_id').unique(),
+  held: integer('held').notNull(),
+  state: text('state').notNull(),
+  payload: jsonb('payload').$type<Record<string,unknown>>().notNull(),
+  createdAt: created(),
+  updatedAt: timestamp('updated_at',{withTimezone:true}).notNull().defaultNow(),
+}, t=>[index('cost_reservations_queue').on(t.state,t.createdAt),index('cost_reservations_user').on(t.userId,t.state)]);

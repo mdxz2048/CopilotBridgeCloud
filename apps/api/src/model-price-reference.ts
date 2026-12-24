@@ -2,7 +2,10 @@ import {z} from 'zod';
 import {isPeak,POINTS_PER_RMB,defaultMoneyPolicy} from './money-pricing.js';
 import {findBailianPreset} from './bailian-catalog.js';
 
-export const ModelMarkupSchema=z.object({multiplier:z.number().min(.01).max(100),revision:z.number().int().nonnegative()}).strict();
+export const ModelMarkupSchema=z.object({
+ pricingMode:z.enum(['FIXED','ACTUAL']).default('FIXED'),
+ costMultiplier:z.number().min(.01).max(100).multipleOf(.0001).default(1.3),
+ multiplier:z.number().min(.01).max(100),revision:z.number().int().nonnegative()}).strict();
 export type ModelMarkup=z.infer<typeof ModelMarkupSchema>;
 type Prices={input:number;cached:number;output:number};
 export type PriceReference={source:'OFFICIAL_DEEPSEEK'|'OFFICIAL_BAILIAN'|'CONFIGURED_REFERENCE'|'USER_PROVIDED_REFERENCE';label:string;costMultiplier?:number;periods:Array<{id:string;label:string;prices:Prices}>};

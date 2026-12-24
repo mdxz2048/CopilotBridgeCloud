@@ -24,6 +24,7 @@ export type CanonicalResult = {
   outputTokens: number;
   providerSessionId?: string;
   costKind: 'UNKNOWN' | 'ESTIMATED' | 'ACTUAL';
+  supplierRequestId?: string;
   providerCost?: number;
   providerCurrency?: string;
   cachedInputTokens?: number;
@@ -40,7 +41,7 @@ export type CanonicalResult = {
 };
 export interface ProviderAdapter {
   readonly nativeProtocols?: readonly string[];
-  executeNative?(request: CanonicalRequest, modelId: string, signal: AbortSignal, onEvent?: (type: string, event: Record<string, unknown>,signal?:AbortSignal) => Promise<void>): Promise<CanonicalResult>;
+  executeNative?(request: CanonicalRequest, modelId: string, signal: AbortSignal, onEvent?: (type: string, event: Record<string, unknown>,signal?:AbortSignal) => Promise<void>, onReceiptId?:(id:string)=>void): Promise<CanonicalResult>;
   health(): Promise<{ ready: boolean; reason?: string }>;
   listModels(): Promise<string[]>;
   validateCredential?(): Promise<{ valid: boolean; reason?: string }>;

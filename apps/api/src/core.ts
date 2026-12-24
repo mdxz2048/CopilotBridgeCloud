@@ -121,7 +121,7 @@ export async function currentUsage(userId: string, subscription: typeof subscrip
   const moneyEnabled = typeof override?.rmbLimit === 'number' || ['PAYG','QUARTER'].includes(plan.code) || (await moneyPolicy()).enforceManaged;
   const [moneyRow] = moneyEnabled ? await db.select({ points: sql<number>`coalesce(sum(${usageEvents.pointsRated}),0)` }).from(usageEvents).where(and(eq(usageEvents.userId,userId),gte(usageEvents.createdAt,subscription.currentPeriodStart),lt(usageEvents.createdAt,subscription.currentPeriodEnd),sql`${usageEvents.billingStatus} <> 'SHADOW'`)) : [];
   const wallet = moneyEnabled ? await walletSummary(userId) : null;
-  const pointsUsed = Number(moneyRow?.points??0);
+  const pointsUsed = Number(moneyRow?.points??0)+(wallet?.reserved??0);
   const rmbLimit = override?.rmbLimit ?? (plan.code === 'QUARTER' ? plan.monthlyPoints / 10000 : moneyEnabled ? (pointsUsed + (wallet?.balance??0))/10000 : null);
   const remainingPoints = moneyEnabled ? Math.max(0, wallet?.balance ?? 0) : 0;
   const moneyLimitPoints = Math.round((rmbLimit??0)*10000);

@@ -1,15 +1,17 @@
 import { accumulateDeviceCharge } from './device-billing.js';
-import { aiRequests, db, devices, rateCards, rateCardVersions, usageEvents, wallets } from '@bridge/db';
+import {receiptPoints,type Receipt} from './supplier-receipts.js';
+import { costReservations, aiRequests, db, devices, rateCards, rateCardVersions, usageEvents, wallets } from '@bridge/db';
 import { and, desc, eq, gt, isNull, lte, or } from 'drizzle-orm';
 import { ApiError } from './core.js';
 import { normalizeUsage, ratePoints, type BillingPolicy, type NormalizedUsage, type PointRates } from './rating.js';
-import { applyWalletChange, walletSummary } from './wallet.js';
+import { reservedPoints, applyWalletChange, walletSummary } from './wallet.js';
 import type { BillingMode } from './billing-mode.js';
 import {rateGateAI61Points} from './gateai-rating.js';
 import {rateStellaisleAstraPoints} from './stellaisle-rating.js';
 
 export type RequestState = 'COMPLETED' | 'CLIENT_DISCONNECTED' | 'PROVIDER_ERROR';
 export type MeteredResult = {
+  actual?: {multiplier:number;revision:number;supplierId?:string};
   usage?: Partial<NormalizedUsage>; usageUnavailable?: boolean; providerReportedUsage?: Record<string, unknown>;
   providerCost?: string; providerCurrency?: string; completedAt?: Date;costAudit?:Record<string,unknown>;
 };
@@ -74,23 +76,60 @@ export async function createAiRequest(input: {
   return request;
 }
 
-export async function settleAiRequest(requestId: string, state: RequestState, result: MeteredResult, mode: Exclude<BillingMode, 'OFF'> = 'ENFORCED') {
+type FinalEvent=typeof usageEvents.$inferSelect;
+type Settlement=FinalEvent|Pick<FinalEvent,'pointsRated'|'pointsCharged'|'billingStatus'>;
+export function settleAiRequest(requestId:string,state:RequestState,result:MeteredResult & {actual?:never},mode?:Exclude<BillingMode,'OFF'>):Promise<FinalEvent>;
+export function settleAiRequest(requestId:string,state:RequestState,result:MeteredResult,mode?:Exclude<BillingMode,'OFF'>,receipt?:Receipt):Promise<Settlement>;
+export async function settleAiRequest(requestId: string, state: RequestState, result: MeteredResult, mode: Exclude<BillingMode, 'OFF'> = 'ENFORCED', receipt?:Receipt) {
   return db.transaction(async tx => {
     const [request] = await tx.select().from(aiRequests).where(eq(aiRequests.id, requestId)).for('update').limit(1);
     if (!request) throw new ApiError(404, 'REQUEST_NOT_FOUND');
     const [existing] = await tx.select().from(usageEvents).where(eq(usageEvents.requestId, requestId)).limit(1);
     if (existing) return existing;
+    const [pending]=await tx.select().from(costReservations).where(eq(costReservations.requestId,requestId)).for('update').limit(1);
+    if(pending){
+      if(!receipt||pending.state!=='PENDING'||pending.supplierId!==receipt.request_id)
+        return {pointsCharged:0,pointsRated:pending.held,billingStatus:pending.state};
+      result=pending.payload.result as MeteredResult;
+      state=pending.payload.state as RequestState;
+      result.completedAt=pending.createdAt;
+      if(!result.actual||mode!=='ENFORCED')throw Error('INVALID_RESERVATION');
+    }else if(receipt)throw Error('UNKNOWN_RESERVATION');
     // Match login/heartbeat order (device → wallet → billing counter). Holding
     // key-share before the counter also makes its later usage-event FK safe.
     await tx.select({ id: devices.id }).from(devices).where(eq(devices.id, request.deviceId)).for('key share').limit(1);
     const [version] = request.rateCardVersionId
       ? await tx.select().from(rateCardVersions).where(eq(rateCardVersions.id, request.rateCardVersionId)).limit(1)
       : [];
-    const { usage, rated, meteringError, ratingError, billingStatus: initialStatus } = evaluateMeteredUsage(
+    const { usage, rated:fixedRated, meteringError, ratingError, billingStatus: initialStatus } = evaluateMeteredUsage(
       result, request.billingPolicy as BillingPolicy, version ?? undefined, mode);
+    let rated=fixedRated;
+    if(result.actual&&request.billingPolicy==='MANAGED_USAGE'&&mode==='ENFORCED'){
+      const {multiplier,supplierId,revision}=result.actual;
+      const [wallet]=await tx.select().from(wallets).where(eq(wallets.userId,request.userId)).for('update').limit(1);
+      if(!receipt){
+        const estimate=Number(result.costAudit?.estimatedCostRmb);
+        const wanted=Number.isFinite(estimate)&&estimate>0?Math.ceil(estimate*multiplier*10000):fixedRated;
+        const available=Math.max(0,(wallet?.balance??0)-await reservedPoints(tx,request.userId));
+        const valid=!!supplierId&&/^[A-Za-z0-9_-]{8,128}$/.test(supplierId)&&!result.providerReportedUsage?.bridge_protocol_recovery;
+        const item={requestId,userId:request.userId,providerId:request.providerId,payload:{state,result},
+          supplierId:valid?supplierId:null,held:valid?Math.min(wanted,available):0,state:valid?'PENDING':'REVIEW'};
+        const [inserted]=await tx.insert(costReservations).values(item).onConflictDoNothing().returning();
+        if(!inserted)await tx.insert(costReservations).values({...item,supplierId:null,held:0,state:'REVIEW'});
+        await tx.update(aiRequests).set({status:state,completedAt:new Date()}).where(eq(aiRequests.id,requestId));
+        return {pointsRated:inserted?.held??0,pointsCharged:0,billingStatus:inserted?.state??'REVIEW'};
+      }
+      rated=receiptPoints(receipt.quota,multiplier);
+      result.providerCost=(receipt.quota/500000).toFixed(8);
+      result.providerCurrency='CNY';
+      result.costAudit={...result.costAudit,reportedCostRmb:Number(result.providerCost),costSource:'UPSTREAM_REPORTED',
+        supplierId,quota:receipt.quota,pricingMode:'ACTUAL',multiplier,revision,reservedPoints:pending.held};
+      await tx.update(costReservations).set({state:'FINAL',updatedAt:new Date(),payload:{quota:receipt.quota,multiplier,revision}})
+        .where(eq(costReservations.requestId,requestId));
+    }
     let charged = 0;
     let walletAfter:number|null=null;
-    let billingStatus = initialStatus;
+    let billingStatus = receipt?'SETTLED':initialStatus;
     if (rated > 0 && mode === 'ENFORCED') {
       try {
         const debit=await applyWalletChange(tx, { userId: request.userId, points: -rated, type: 'USAGE', referenceType: 'AI_REQUEST', referenceId: request.id, idempotencyKey: `usage:${request.id}` });
@@ -101,7 +140,7 @@ export async function settleAiRequest(requestId: string, state: RequestState, re
         // the wallet lock. Consume only the available balance, preserving the
         // unpaid difference and preventing repeated requests on a tiny balance.
         const [wallet] = await tx.select().from(wallets).where(eq(wallets.userId, request.userId)).for('update').limit(1);
-        const available = wallet?.balance ?? 0;
+        const available = Math.max(0,(wallet?.balance ?? 0)-await reservedPoints(tx,request.userId));
         if (available > 0) {
           const debit=await applyWalletChange(tx, { userId: request.userId, points: -available, type: 'USAGE', referenceType: 'AI_REQUEST', referenceId: request.id, idempotencyKey: `usage:${request.id}` });
           charged = available;walletAfter=debit.transaction.balanceAfter;

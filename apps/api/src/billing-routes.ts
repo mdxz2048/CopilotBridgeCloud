@@ -34,7 +34,7 @@ export function registerBillingRoutes(app: FastifyInstance) {
     ]);
     return { data: list.rows.map(row => ({ ...row, points: Number(row.points), balanceAfter: row.balanceAfter === null ? null : Number(row.balanceAfter) })),
       pending: kind === 'recharge' ? [] : pending.rows, total: Number(count.rows[0].total), page, pageSize,
-      summary: { balance: wallet.balance, totalAdded: Number(added.rows[0].total), totalConsumed: Number(spent.rows[0].total) } };
+      summary: { balance: wallet.balance, ...(wallet.reserved?{reserved:wallet.reserved}:{}), totalAdded: Number(added.rows[0].total), totalConsumed: Number(spent.rows[0].total) } };
   });
 
   app.post('/api/v1/me/devices/revoke-all', async (req, reply) => {

@@ -6,7 +6,7 @@ export type BillRow = { id: string; category: 'BALANCE' | 'CONSUMPTION'; type: s
   occurredAt: string; startedAt: string | null; endedAt: string | null; deviceName: string | null; deviceId: string | null; periodKind: string | null };
 type Pending = { id: string; deviceId: string; deviceName: string; startedAt: string };
 export type BillList = { data: BillRow[]; pending: Pending[]; total: number; page: number; pageSize: number;
-  summary: { balance: number; totalAdded: number; totalConsumed: number } };
+  summary: { balance: number; reserved?: number; totalAdded: number; totalConsumed: number } };
 export const money = (points: number) => `¥${(points / 10000).toFixed(4)}`;
 const date = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 function balanceTitle(row: BillRow) {
@@ -31,7 +31,7 @@ export function UserBills({ onTopup, onAuthExpired }: { onTopup: () => void; onA
   const pending = page === 1 && kind !== 'recharge' ? result?.pending ?? [] : [];
   return <div className="user-billing">
     <div className="stat-grid billing-stats">
-      <div className="stat"><div className="account-card-heading"><span className="stat-label">当前余额</span><button className="mini-button" onClick={onTopup}>充值</button></div><strong>{summary ? money(summary.balance) : '—'}</strong><small>以服务端钱包为准</small></div>
+      <div className="stat"><div className="account-card-heading"><span className="stat-label">当前余额</span><button className="mini-button" onClick={onTopup}>充值</button></div><strong>{summary ? money(summary.balance) : '—'}</strong><small>{summary?.reserved ? `另有 ${money(summary.reserved)} 待对账，已从可用余额中冻结` : '以服务端钱包为准'}</small></div>
       <div className="stat"><span className="stat-label">累计充值 / 增加</span><strong>{summary ? money(summary.totalAdded) : '—'}</strong><small>含管理员增加、奖励与赠送</small></div>
       <div className="stat"><span className="stat-label">已结算消耗</span><strong>{summary ? money(summary.totalConsumed) : '—'}</strong><small>未包含当前待结算区间</small></div>
     </div>

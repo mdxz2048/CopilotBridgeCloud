@@ -12,15 +12,24 @@ export async function moneyPolicy(source:Pick<typeof db,'select'>=db) {
   return row ? MoneyPolicySchema.parse(row.value) : defaultMoneyPolicy;
 }
 const PlanSchema = z.object({ code: z.enum(['PAYG', 'QUARTER']), name: z.string().trim().min(1).max(120), priceRmb: z.number().nonnegative().max(100000), includedRmb: z.number().nonnegative().max(100000), enabled: z.boolean(), maxDevices: z.number().int().min(1).max(100), requestsPerMinute: z.number().int().min(1).max(120), maxConcurrentRequests: z.number().int().min(1).max(20) }).strict();
-const balanceCache = new Map<string, { expires: number; value: unknown }>();
+type Balance={isAvailable?:boolean;balances:Array<{currency:string;total:string}>;checkedAt:string};
+const balanceCache=new Map<string,{expires:number;pending:Promise<Balance>}>();
 export async function upstreamBalance(providerId:string,code:string) {
   const cached=balanceCache.get(providerId);
-  if(cached&&cached.expires>Date.now()&&cached.expires<=Date.now()+5000)return cached.value as {isAvailable:boolean;balances:Array<{currency:string;total:string}>};
-  const adapter=await providerFor(providerId,code);
-  const value=await (adapter as {balance?:()=>Promise<unknown>}).balance?.();
-  if(!value)throw new ApiError(503,'PROVIDER_UNAVAILABLE');
-  balanceCache.set(providerId,{expires:Date.now()+5000,value});
-  return value as {isAvailable:boolean;balances:Array<{currency:string;total:string}>};
+  if(cached&&cached.expires>Date.now())return cached.pending;
+  const pending=(async()=>{
+    const adapter=await providerFor(providerId,code);
+    const value=await (adapter as {balance?:(signal:AbortSignal)=>Promise<Balance>}).balance?.(AbortSignal.timeout(4000));
+    if(!value)throw new ApiError(503,'PROVIDER_UNAVAILABLE');
+    return value;
+  })();
+  const entry={expires:Date.now()+300000,pending};
+  balanceCache.set(providerId,entry);
+  try{
+    const result=await pending;
+    if(result.isAvailable===false)entry.expires=Date.now()+5000;
+    return result;
+  }catch(error){entry.expires=Date.now()+5000;throw error;}
 }
 export function registerMoneyAdmin(app: FastifyInstance) {
   app.get('/api/v1/admin/money-policy', async req => { await admin(req); return { policy: await moneyPolicy(), pointsPerRmb: POINTS_PER_RMB, source: 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/' }; });
@@ -47,9 +56,7 @@ export function registerMoneyAdmin(app: FastifyInstance) {
     if (!provider || !isDeepSeekProvider(provider.code)) throw new ApiError(404, 'NOT_FOUND');
     let balance: unknown = null, balanceError: string | null = null;
     if (provider.enabled) {
-      const cached = balanceCache.get(id);
-      if (cached && cached.expires > Date.now()) balance = cached.value;
-      else try { const adapter = await providerFor(id, provider.code); balance = await (adapter as { balance?: () => Promise<unknown> }).balance?.() ?? null; balanceCache.set(id, { expires: Date.now() + 5000, value: balance }); } catch { balanceError = 'UPSTREAM_BALANCE_UNAVAILABLE'; }
+      try { balance=await upstreamBalance(id,provider.code); } catch { balanceError = 'UPSTREAM_BALANCE_UNAVAILABLE'; }
     }
     const rows = await db.select({ id: models.id, publicId: models.publicId, name: models.displayName, enabled: models.enabled, requests: sql<number>`count(${usageRecords.id}) filter (where ${usageRecords.status} = 'COMPLETED')`, inputTokens: sql<number>`coalesce(sum(${usageRecords.inputTokens}) filter (where ${usageRecords.status} = 'COMPLETED'),0)`, outputTokens: sql<number>`coalesce(sum(${usageRecords.outputTokens}) filter (where ${usageRecords.status} = 'COMPLETED'),0)` }).from(models).leftJoin(usageRecords, eq(usageRecords.modelId, models.id)).where(eq(models.providerId, id)).groupBy(models.id);
     return { balance, balanceError, balanceScope: 'UPSTREAM_ACCOUNT_SHARED', models: rows.map(row => ({ ...row, requests: Number(row.requests), inputTokens: Number(row.inputTokens), outputTokens: Number(row.outputTokens) })) };

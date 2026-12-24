@@ -16,6 +16,19 @@ export class OpenAIProvider implements ProviderAdapter {
   get costEstimateProfile() {
     try{const host=new URL(this.baseUrl).hostname;return host==='gateai.cc'?'gateai' as const:host==='stellaisle.com'||host.endsWith('.stellaisle.com')?'stellaisle' as const:undefined;}catch{return undefined;}
   }
+  get supportsReceipts() {
+    return new URL(this.baseUrl).origin==='https://cdn2.stellaisle.com';
+  }
+  async receipts() {
+    if(!this.supportsReceipts)throw new Error('RECEIPTS_UNSUPPORTED');
+    const r=await fetch('https://cdn2.stellaisle.com/api/log/token',{
+      headers:{Authorization:'Bearer '+this.key},redirect:'error',signal:AbortSignal.timeout(12000)
+    });
+    if(!r.ok)throw new Error('RECEIPTS_HTTP_ERROR');
+    const body=await r.json() as {success?:boolean;data?:unknown};
+    if(body.success!==true||!Array.isArray(body.data))throw new Error('RECEIPTS_UNAVAILABLE');
+    return body.data;
+  }
   private balanceEndpoint(): { url: string; quotaPerUnit: number; currency: string } | null {
     try {
       const configured = this.config.balanceUrl;
@@ -37,7 +50,7 @@ export class OpenAIProvider implements ProviderAdapter {
     if (typeof available !== 'number' || !Number.isFinite(available)) throw new Error('BALANCE_UNAVAILABLE');
     return { balances: [{ currency: endpoint.currency, total: (available / endpoint.quotaPerUnit).toFixed(4) }], checkedAt: new Date().toISOString() };
   }
-  async executeNative(request: CanonicalRequest, modelId: string, signal: AbortSignal, onEvent?: Parameters<typeof executeNativeResponses>[5]) {
+  async executeNative(request: CanonicalRequest, modelId: string, signal: AbortSignal, onEvent?: Parameters<typeof executeNativeResponses>[5],onReceiptId?:(id:string)=>void) {
     // Some compatible gateways reject an empty tool list. The placeholder is
     // explicitly disabled; it must never become a client-executable tool.
     let wire=request;
@@ -54,7 +67,7 @@ export class OpenAIProvider implements ProviderAdapter {
       if(placeholder&&item?.type==='function_call')throw new ApiError(502,'PROTOCOL_INVALID','上游未遵守禁止工具调用的要求。');
       await onEvent(type,event,eventSignal);
     }:undefined;
-    const result=await executeNativeResponses(this.baseUrl, this.key, wire, modelId, signal, guard, { responsesProfile: 'openai', canThink: this.reasoningModels.includes(modelId),timeoutMs:this.timeoutMs,normalEffort:this.config.normalEffort==='low'?'low':undefined });
+    const result=await executeNativeResponses(this.baseUrl, this.key, wire, modelId, signal, guard, { onReceiptId,responsesProfile: 'openai', canThink: this.reasoningModels.includes(modelId),timeoutMs:this.timeoutMs,normalEffort:this.config.normalEffort==='low'?'low':undefined });
     if(placeholder&&result.output.some(item=>item.type==='function_call'||item.type==='custom_tool_call'))throw new ApiError(502,'PROTOCOL_INVALID','上游未遵守禁止工具调用的要求。');
     return result;
   }

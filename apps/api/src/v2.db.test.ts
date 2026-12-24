@@ -797,7 +797,7 @@ describe.skipIf(!enabled)('V2 PostgreSQL invariants', () => {
       const adminHeaders=await testCookieHeaders(dbModule,ids.admin);
       const firstEvent=(await db.select().from(usageEvents).where(eq(usageEvents.userId,user.id)))[0];
       const audit=firstEvent.providerReportedUsage?.bridge_cost_audit as Record<string,unknown>;
-      expect(audit).toMatchObject({costSource:'OFFICIAL_RATE_ESTIMATE',balanceScope:'UPSTREAM_ACCOUNT_WINDOW_NOT_REQUEST',balanceStatus:'OBSERVED',userChargedRmb:firstEvent.pointsCharged/10000});
+      expect(audit).toMatchObject({costSource:'OFFICIAL_RATE_ESTIMATE',balanceScope:'UPSTREAM_ACCOUNT_WINDOW_NOT_REQUEST',balanceStatus:'UNAVAILABLE',beforeBalance:null,afterBalance:null,observedBalanceWindow:[],userChargedRmb:firstEvent.pointsCharged/10000});
       expect(Number(audit.walletBeforeRmb)-Number(audit.walletAfterRmb)).toBeCloseTo(firstEvent.pointsCharged/10000,8);
       const costList=await app.inject({url:'/api/v1/admin/cost-requests?includeTest=true',headers:adminHeaders});expect(costList.statusCode).toBe(200);expect(costList.json().data.some((r:{requestId:string})=>r.requestId===firstEvent.requestId)).toBe(true);
       expect((await app.inject({url:'/api/v1/admin/cost-requests?includeTest=true',headers:await testCookieHeaders(dbModule,user.id)})).statusCode).toBe(403);

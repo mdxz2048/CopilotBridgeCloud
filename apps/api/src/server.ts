@@ -80,5 +80,8 @@ export async function createServer() {
 
 if (process.env.NODE_ENV !== 'test') {
   const app = await createServer();
+  const {startReconciliation}=await import('./reconciliation.js');
+  const stop=startReconciliation();
+  app.addHook('onClose',async()=>stop());
   await app.listen({ host: '0.0.0.0', port: config.API_PORT });
 }

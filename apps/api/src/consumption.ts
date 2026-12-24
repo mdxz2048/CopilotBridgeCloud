@@ -71,7 +71,7 @@ export function registerConsumption(app:FastifyInstance){
     // Explicit allowlist: never expose provider costs, private usage payloads or audits.
     const detail=await db.execute(sql`select u.input_tokens as "inputTokens",u.cached_input_tokens as "cachedInputTokens",u.output_tokens as "outputTokens",u.reasoning_tokens as "reasoningTokens",u.image_input as "imageInput",u.image_output as "imageOutput",u.tool_calls as "toolCalls",u.points_rated as "ratedPoints",
       v.input_rate as "inputRate",v.cached_input_rate as "cachedInputRate",v.output_rate as "outputRate",v.reasoning_rate as "reasoningRate",v.image_input_rate as "imageInputRate",v.image_output_rate as "imageOutputRate",v.tool_rate as "toolRate",v.minimum_charge as "minimumCharge",
-      u.provider_reported_usage->'bridge_cost_audit'->'rateSnapshot'->>'source' as "specialRate"
+      coalesce(u.provider_reported_usage->'bridge_cost_audit'->>'pricingMode',u.provider_reported_usage->'bridge_cost_audit'->'rateSnapshot'->>'source') as "specialRate"
       from usage_events u left join rate_card_versions v on v.id=u.rate_card_version_id where u.id=${id} and u.user_id=${a.user.id}`);
     const d=detail.rows[0],usage=Object.fromEntries(['inputTokens','cachedInputTokens','outputTokens','reasoningTokens','imageInput','imageOutput','toolCalls'].map(k=>[k,d[k]]));
     // A base card alone cannot explain provider-specific cache-write/long-context adjustments.

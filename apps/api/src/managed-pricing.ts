@@ -3,6 +3,7 @@ import {and,desc,eq,sql} from 'drizzle-orm';
 import {ApiError} from './errors.js';
 import {moneyPolicy} from './money-policy.js';
 import {isBailianProvider,isDeepSeekProvider,isOpenAIProvider} from './provider.js';
+import {ASTRA,STELLAR_PROVIDER} from './supplier-receipts.js';
 import {ModelMarkupSchema,modelPriceReference,referenceRates} from './model-price-reference.js';
 
 type Tx=Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -30,12 +31,13 @@ export async function ensureManagedModelRate(providerId:string,modelId:string,pr
   // publish the base rate immediately.
   if(family!=='deepseek'&&family!=='bailian'&&!row)return;
   const policy=await moneyPolicy(tx),reference=modelPriceReference(family,providerModelId,policy.prices);if(!reference)return;
-  const multiplier=row?ModelMarkupSchema.parse(row.value).multiplier:policy.markup;
-  return publish(tx,providerId,modelId,referenceRates(reference,multiplier,policy.holidayDates));
+  const pricing=row?ModelMarkupSchema.parse(row.value):undefined;
+  const rate=await publish(tx,providerId,modelId,referenceRates(reference,pricing?.multiplier??policy.markup,policy.holidayDates));
+  return {...rate,pricing};
  });
 }
 
-export async function saveModelMarkup(modelId:string,multiplier:number,expectedRevision:number,actorId:string) {
+export async function saveModelMarkup(modelId:string,multiplier:number,expectedRevision:number,actorId:string,options:{pricingMode?:'FIXED'|'ACTUAL';costMultiplier?:number}={}) {
  ModelMarkupSchema.shape.multiplier.parse(multiplier);
  return db.transaction(async tx=>{
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${markupKey(modelId)},0))`);
@@ -44,15 +46,18 @@ export async function saveModelMarkup(modelId:string,multiplier:number,expectedR
   const policy=await moneyPolicy(tx),family=providerFamily(provider.code),reference=modelPriceReference(family,model.providerModelId,policy.prices);
   if(!reference)throw new ApiError(409,'PRICE_REFERENCE_UNAVAILABLE','该模型尚无已确认的上游价格基准。');
   const [previous]=await tx.select().from(systemSettings).where(eq(systemSettings.key,markupKey(modelId))).limit(1);
-  const old=previous?ModelMarkupSchema.parse(previous.value):{multiplier:family==='deepseek'?policy.markup:1,revision:0};
+  const old=previous?ModelMarkupSchema.parse(previous.value):{multiplier:family==='deepseek'?policy.markup:1,revision:0,pricingMode:'FIXED',costMultiplier:1.3};
   if(old.revision!==expectedRevision)throw new ApiError(409,'PRICE_CHANGED','价格已被其他管理员修改，请刷新后重试。');
-  const value={multiplier,revision:old.revision+1};
+  const value=ModelMarkupSchema.parse({multiplier,revision:old.revision+1,
+    pricingMode:options.pricingMode??old.pricingMode,costMultiplier:options.costMultiplier??old.costMultiplier});
+  if(value.pricingMode==='ACTUAL'&&(model.providerModelId!==ASTRA||provider.code!==STELLAR_PROVIDER||provider.baseUrl?.replace(/\/$/,'')!=='https://cdn2.stellaisle.com/v1'))
+    throw new ApiError(409,'RECEIPTS_UNSUPPORTED','该线路尚未验证逐笔账单。');
   await tx.insert(systemSettings).values({key:markupKey(modelId),value}).onConflictDoUpdate({target:systemSettings.key,set:{value,updatedAt:new Date()}});
   const bindings=await tx.select({providerId:modelInstances.providerId,code:providers.code}).from(modelInstances).innerJoin(providers,eq(providers.id,modelInstances.providerId)).where(and(eq(modelInstances.modelId,model.id),eq(modelInstances.providerModelId,model.providerModelId)));
   const ids=[...new Set([provider.id,...bindings.filter(b=>providerFamily(b.code)===family).map(b=>b.providerId)])];
   const values=referenceRates(reference,multiplier,policy.holidayDates);
   for(const id of ids)await publish(tx,id,modelId,values,actorId);
-  await tx.insert(auditLogs).values({actorId,action:'MODEL_MARKUP_UPDATED',targetType:'MODEL',targetId:modelId,metadata:{previousMultiplier:old.multiplier,multiplier,revision:value.revision,referenceSource:reference.source,providerCount:ids.length}});
+  await tx.insert(auditLogs).values({actorId,action:'MODEL_MARKUP_UPDATED',targetType:'MODEL',targetId:modelId,metadata:{previousMultiplier:old.multiplier,previousMode:old.pricingMode,previousCostMultiplier:old.costMultiplier,...value,referenceSource:reference.source,providerCount:ids.length}});
   return value;
  });
 }

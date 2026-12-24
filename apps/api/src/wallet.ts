@@ -1,4 +1,4 @@
-import { db, plans, subscriptions, walletLots, walletLotSpends, walletTransactions, wallets } from '@bridge/db';
+import { costReservations, db, plans, subscriptions, walletLots, walletLotSpends, walletTransactions, wallets } from '@bridge/db';
 import { and, asc, eq, gt, isNotNull, lte, sql } from 'drizzle-orm';
 import { ApiError } from './core.js';
 
@@ -38,10 +38,16 @@ export async function expireDueWalletLotsForAll(batchSize = 200, at = new Date()
   return due.length;
 }
 
+// Call only while holding the wallet lock. Pending requests cannot spend one another's funds.
+export async function reservedPoints(tx:DbTransaction,userId:string){
+  const [row]=await tx.select({points:sql<number>`coalesce(sum(${costReservations.held}),0)`})
+    .from(costReservations).where(and(eq(costReservations.userId,userId),eq(costReservations.state,'PENDING')));
+  return Number(row.points);
+}
 export async function walletSummary(userId: string) {
   return db.transaction(async tx => {
     const [wallet]=await tx.select().from(wallets).where(eq(wallets.userId,userId)).for('update').limit(1);
-    if(!wallet)return {balance:0,regularBalance:0,rewardBalance:0,rewardExpiresAt:null,rewardExpiringBalance:0,unit:'AI_POINT' as const};
+    if(!wallet)return {reserved:0,balance:0,regularBalance:0,rewardBalance:0,rewardExpiresAt:null,rewardExpiringBalance:0,unit:'AI_POINT' as const};
     const balance=await expireLocked(tx,wallet,new Date());
     const [parts]=await tx.select({
       regular:sql<number>`coalesce(sum(${walletLots.remainingPoints}) filter(where ${walletTransactions.type} <> 'REFERRAL_REWARD'),0)`,
@@ -50,7 +56,9 @@ export async function walletSummary(userId: string) {
     const regularBalance=Number(parts.regular),rewardBalance=Number(parts.reward);
     if(regularBalance+rewardBalance!==balance)throw new ApiError(500,'WALLET_LEDGER_MISMATCH');
     const [expiry]=await tx.select({expiresAt:walletLots.expiresAt,points:sql<number>`sum(${walletLots.remainingPoints})`}).from(walletLots).innerJoin(walletTransactions,eq(walletTransactions.id,walletLots.sourceTransactionId)).where(and(eq(walletLots.walletId,wallet.id),eq(walletTransactions.type,'REFERRAL_REWARD'),gt(walletLots.remainingPoints,0),isNotNull(walletLots.expiresAt))).groupBy(walletLots.expiresAt).orderBy(asc(walletLots.expiresAt)).limit(1);
-    return {balance,regularBalance,rewardBalance,rewardExpiresAt:expiry?.expiresAt?.toISOString()??null,rewardExpiringBalance:Number(expiry?.points??0),unit:'AI_POINT' as const};
+    const reserved=Math.min(balance,await reservedPoints(tx,userId));
+    const rewardHeld=Math.min(reserved,rewardBalance);
+    return {balance:balance-reserved,reserved,regularBalance:regularBalance-(reserved-rewardHeld),rewardBalance:rewardBalance-rewardHeld,rewardExpiresAt:expiry?.expiresAt?.toISOString()??null,rewardExpiringBalance:Math.max(0,Number(expiry?.points??0)-rewardHeld),unit:'AI_POINT' as const};
   });
 }
 
@@ -70,7 +78,7 @@ export async function applyWalletChange(tx: DbTransaction, change: WalletChange)
     return { transaction: prior, duplicate: true };
   }
   const next = currentBalance + change.points;
-  if (next < 0) throw new ApiError(402, 'INSUFFICIENT_POINTS');
+  if (next < 0 || (change.points<0 && next<await reservedPoints(tx,change.userId))) throw new ApiError(402, 'INSUFFICIENT_POINTS');
   if (!Number.isSafeInteger(next) || next > 2_147_483_647) throw new ApiError(409, 'WALLET_LIMIT_REACHED');
   const allocations: Array<{ lotId: string; points: number; remainingAfter: number }> = [];
   if (change.points < 0) {
