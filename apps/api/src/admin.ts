@@ -546,7 +546,7 @@ export async function registerAdmin(app: FastifyInstance) {
       for (const selected of selectedModels) {
       const publicId = `deepseek/${selected}`;
       await tx.insert(models).values({ providerId: id, providerModelId: selected, publicId,
-        displayName: `DeepSeek · ${selected}`, enabled: false, supportsTools: true, supportsStreaming: true, supportsReasoning: false,
+        displayName: selected === 'deepseek-flash' ? 'DeepSeek V4.1 Flash 1214' : `DeepSeek · ${selected}`, enabled: false, supportsTools: true, supportsStreaming: true, supportsReasoning: false,
         supportsVision: selected === 'deepseek-flash', usageWeight: '1' }).onConflictDoNothing();
       const [model]=await tx.select().from(models).where(eq(models.publicId,publicId)).limit(1);
       await tx.insert(modelInstances).values({modelId:model.id,providerId:id,providerModelId:selected,enabled:false,healthStatus:'UNKNOWN',nativeProtocols:[],capabilities:{responsesProfile:'deepseek'}}).onConflictDoNothing();
