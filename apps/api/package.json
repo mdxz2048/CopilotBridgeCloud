@@ -26,6 +26,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^8.0.2",
     "tsup": "^8.5.0",

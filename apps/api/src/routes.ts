@@ -5,7 +5,7 @@ import {engagementPolicy,publicEngagement} from './engagement-policy.js';
 import {enrollSignupReward} from './signup-rewards.js';
 import type { FastifyInstance } from 'fastify';
 import { latestWindowsRelease, MINIMUM_COMPATIBLE_CLIENT_VERSION } from './latest-release.js';
-import { db, auditLogs, billingOrders, devices, models, plans, refreshTokens, releases, subscriptions, usageRecords, users, webSessions } from '@bridge/db';
+import { db, auditLogs, billingOrders, devices, models, plans, refreshTokens, releases, remotePairings, remoteSessions, subscriptions, usageRecords, users, webSessions } from '@bridge/db';
 import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -189,7 +189,15 @@ export async function registerRoutes(app: FastifyInstance) {
       const token = (req.body as { refreshToken?: string } | undefined)?.refreshToken;
       if (token) await db.update(refreshTokens).set({ revokedAt: new Date() }).where(and(eq(refreshTokens.userId, a.user.id), eq(refreshTokens.tokenHash, hashRefresh(token))));
     }
-    if(a.device)await db.update(purchaseTickets).set({revokedAt:new Date()}).where(and(eq(purchaseTickets.userId,a.user.id),eq(purchaseTickets.deviceId,a.device.id),isNull(purchaseTickets.revokedAt)));
+    if (a.device) {
+      const deviceId = a.device.id;
+      await db.transaction(async tx => {
+        await tx.delete(remotePairings).where(eq(remotePairings.deviceId, deviceId));
+        await tx.delete(remoteSessions).where(eq(remoteSessions.deviceId, deviceId));
+        await tx.update(purchaseTickets).set({revokedAt:new Date()})
+          .where(and(eq(purchaseTickets.userId,a.user.id),eq(purchaseTickets.deviceId,deviceId),isNull(purchaseTickets.revokedAt)));
+      });
+    }
     return { ok: true };
   });
   app.get('/api/v1/auth/me', async req => ({ user: publicUser((await actor(req)).user) }));

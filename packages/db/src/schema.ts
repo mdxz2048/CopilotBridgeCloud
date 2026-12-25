@@ -52,6 +52,29 @@ export const devices = pgTable('devices', {
   publicKeyJwk: jsonb('public_key_jwk').$type<{ kty: 'EC'; crv: 'P-256'; x: string; y: string }>(),
   activatedAt: created(), lastSeenAt: timestamp('last_seen_at', { withTimezone: true }), updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, t => [uniqueIndex('devices_user_device_idx').on(t.userId, t.deviceId)]);
+export const remotePairings = pgTable('remote_pairings', {
+  id: id(),
+  deviceId: uuid('device_id').notNull().references(() => devices.id, {onDelete: 'cascade'}),
+  authVersion: integer('auth_version').notNull(),
+  codeHash: text('code_hash').notNull().unique(),
+  browserHash: text('browser_hash').unique(),
+  comparison: varchar('comparison', {length: 6}),
+  browserName: varchar('browser_name', {length: 120}),
+  state: varchar('state', {length: 16}).notNull().default('OPEN'),
+  expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+  createdAt: created(),
+}, t => [index('remote_pairings_device_idx').on(t.deviceId, t.expiresAt), index('remote_pairings_expiry_idx').on(t.expiresAt)]);
+
+export const remoteSessions = pgTable('remote_sessions', {
+  id: id(),
+  deviceId: uuid('device_id').notNull().references(() => devices.id, {onDelete: 'cascade'}),
+  authVersion: integer('auth_version').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  browserName: varchar('browser_name', {length: 120}).notNull(),
+  expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+  createdAt: created(),
+}, t => [index('remote_sessions_device_idx').on(t.deviceId, t.expiresAt), index('remote_sessions_expiry_idx').on(t.expiresAt)]);
+
 // References the internal devices row, never the installation UUID supplied by a client.
 export const networkBindings = pgTable('network_bindings', {
   id: id(),
