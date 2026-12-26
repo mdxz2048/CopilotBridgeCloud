@@ -1,5 +1,5 @@
 import { afterEach,describe,expect,it,vi } from 'vitest';
-import {chooseInstance,logicalCapabilities,catalogPresentation,instanceHealthAfterResult,instanceHealthAfterFailure,type Candidate} from './instance-router.js';
+import {chooseInstance,logicalCapabilities,catalogPresentation,normalizeImplicitReasoning,instanceHealthAfterResult,instanceHealthAfterFailure,type Candidate} from './instance-router.js';
 import {declaredOpenAICapabilities} from './openai-catalog.js';
 afterEach(()=>vi.unstubAllEnvs());
 const candidate=(id:string,patch:Partial<Candidate['instance']>={}):Candidate=>({instance:{id,modelId:'logical',providerId:id,providerModelId:'deepseek-flash',enabled:true,priority:0,weight:1,nativeProtocols:['responses'],capabilities:{tools:true,streaming:true},healthStatus:'READY',healthCheckedAt:new Date(),cooldownUntil:null,createdAt:new Date(),...patch},provider:{id,code:'DEEPSEEK',name:id,enabled:true,baseUrl:'https://api.deepseek.com',timeoutMs:60000,config:{}}});
@@ -67,5 +67,16 @@ describe('logical instance routing',()=>{
     expect(chooseInstance([candidate('old',{weight:0}),candidate('new')],request).instance.id).toBe('new');
     expect(chooseInstance([candidate('old',{weight:0}),candidate('new')],request,'old').instance.id).toBe('old');
     expect(()=>chooseInstance([candidate('old',{enabled:false}),candidate('new')],request,'old')).toThrow();
+  });
+  it('strips implicit effort on normal-only models while preserving explicit thinking rejection and reasoning models',()=>{
+    const normal=[candidate('normal',{capabilities:{tools:true,streaming:true,reasoning:false}})];
+    const thinking=[candidate('think',{capabilities:{tools:true,streaming:true,reasoning:true}})];
+    const stripped=normalizeImplicitReasoning({...request,reasoning:{effort:'high'}},normal);
+    expect(stripped.reasoning).toBeUndefined();
+    expect(chooseInstance(normal,stripped).instance.id).toBe('normal');
+    expect(normalizeImplicitReasoning({...request,reasoning:{effort:'medium',summary:'auto'}},normal).reasoning).toEqual({summary:'auto'});
+    const explicit=normalizeImplicitReasoning({...request,reasoning:{mode:'thinking',effort:'high'}},normal);
+    expect(()=>chooseInstance(normal,explicit)).toThrow();
+    expect(normalizeImplicitReasoning({...request,reasoning:{effort:'high'}},thinking).reasoning).toEqual({effort:'high'});
   });
 });

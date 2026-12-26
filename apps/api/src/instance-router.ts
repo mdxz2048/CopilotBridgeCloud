@@ -90,6 +90,19 @@ export function logicalCapabilities(candidates: Candidate[]) {
     reasoningModes:reasoning?[...new Set(candidates.flatMap(c=>Array.isArray(c.instance.capabilities.reasoningModes)?c.instance.capabilities.reasoningModes as string[]:['normal','thinking','auto']))]:['normal'], defaultReasoningMode:reasoning?'auto':'normal' };
 }
 
+/** Codex inherits global model_reasoning_effort from config.toml even on normal-only
+ * models. Strip an implicit effort (no explicit mode) when the target cannot think,
+ * while still rejecting explicit thinking requests. */
+export function normalizeImplicitReasoning(request: CanonicalRequest, candidates: Candidate[], pinnedId?: string | null): CanonicalRequest {
+  if (request.reasoning?.mode !== undefined || !request.reasoning?.effort || request.reasoning.effort === 'none') return request;
+  if (pinnedId) {
+    const pinned = candidates.find(c => c.instance.id === pinnedId);
+    if (pinned?.instance.capabilities.reasoning === true) return request;
+  } else if (logicalCapabilities(candidates).reasoning) return request;
+  const { effort: _effort, ...rest } = request.reasoning;
+  return { ...request, reasoning: Object.keys(rest).length ? rest : undefined };
+}
+
 /** Selection is separate from readiness: a configured GPT can be selected before payment. */
 export function catalogPresentation(candidates:Candidate[]) {
   const ready=candidates.filter(c=>eligible(c));

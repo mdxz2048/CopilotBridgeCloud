@@ -21,7 +21,7 @@ import {ensureManagedModelRate} from './managed-pricing.js';
 import { currentUsage } from './core.js';
 import { requestContext,requestCounts,requestMilestone,requestNativeMetrics } from './request-log.js';
 import { nextContinuationState, pendingContinuation } from './tool-continuation.js';
-import { chooseInstance,catalogPresentation,responsesProfile,instanceHealthAfterResult,instanceHealthAfterFailure } from './instance-router.js';
+import { chooseInstance,catalogPresentation,normalizeImplicitReasoning,responsesProfile,instanceHealthAfterResult,instanceHealthAfterFailure } from './instance-router.js';
 import { nativeReasoning, validateNativeRequest,nativeFailedEvent,nativeToolBoundary } from './native-responses.js';
 import { DeepSeekToolRepair } from './deepseek-tool-repair.js';
 import {regenerateWrapperInput,regeneratedInput,addRecoveryUsage} from './tool-protocol-recovery.js';
@@ -83,6 +83,9 @@ export async function registerGateway(app: FastifyInstance) {
       delete body.previous_response_id; sessionHint = previous;
     }
     requestMilestone(req,'historyRecovered');
+    const normalized = normalizeImplicitReasoning(body, ent.candidates, sessionHint?.instanceId);
+    if (normalized.reasoning === undefined) delete body.reasoning;
+    else body.reasoning = normalized.reasoning;
     const selected = chooseInstance(ent.candidates,body,sessionHint?.instanceId);
     ent.provider = selected.provider;
     ent.model = {...ent.model, providerModelId:selected.instance.providerModelId};
