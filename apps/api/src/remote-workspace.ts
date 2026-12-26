@@ -1,6 +1,6 @@
 import {randomBytes, randomInt, randomUUID} from 'node:crypto';
 import {db, devices, remotePairings, remoteSessions, users} from '@bridge/db';
-import {and, eq, gt, lte, sql} from 'drizzle-orm';
+import {and, eq, gt, inArray, lte, sql} from 'drizzle-orm';
 import type {FastifyInstance, FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import {config} from './config.js';
@@ -60,15 +60,22 @@ function activeSession(where: ReturnType<typeof eq>) {
     .innerJoin(users, eq(users.id, devices.userId))
     .where(and(where, eq(users.status, 'ACTIVE'), eq(devices.status, 'ACTIVE'),
       eq(devices.authVersion, remoteSessions.authVersion), gt(remoteSessions.expiresAt, new Date())))
-    .limit(1);
+    .limit(32);
 }
 
-async function browserSession(req: FastifyRequest) {
-  const raw = credential.safeParse(req.cookies[sessionCookie]);
-  if (!raw.success) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
-  const [found] = await activeSession(eq(remoteSessions.tokenHash, hashRefresh(raw.data)));
-  if (!found) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
-  return found;
+// Keep independent per-desktop credentials in one HttpOnly cookie. A legacy
+// single-token cookie is already a valid one-element list.
+async function browserSessions(req: FastifyRequest) {
+  const tokens = (req.cookies[sessionCookie] ?? '').split('.').slice(0, 32)
+    .filter(token => credential.safeParse(token).success);
+  if (!tokens.length) return [];
+  const hashes = tokens.map(token => hashRefresh(token));
+  const rows = await activeSession(inArray(remoteSessions.tokenHash, hashes));
+  const ordered = tokens.flatMap((token, index) => {
+    const row = rows.find(item => item.session.tokenHash === hashes[index]);
+    return row ? [{...row, token}] : [];
+  });
+  return ordered.filter(row => row.device.userId === ordered[0].device.userId);
 }
 
 export function registerRemoteWorkspace(app: FastifyInstance) {
@@ -152,10 +159,16 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
         const expiresAt = new Date(now.getTime() + sessionLifetime * 1000);
         await tx.insert(remoteSessions).values({deviceId: device.id, authVersion: pair.authVersion,
           tokenHash: hashRefresh(fresh), browserName: pair.browserName ?? '浏览器', expiresAt});
-        return {state: 'CONNECTED', expiresAt} as const;
+        return {state: 'CONNECTED', expiresAt, device} as const;
       });
       if (outcome.state !== 'WAITING') reply.clearCookie(pairingCookie, cookie);
-      if (outcome.state === 'CONNECTED') reply.setCookie(sessionCookie, fresh, {...cookie, expires: outcome.expiresAt});
+      if (outcome.state === 'CONNECTED') {
+        const others = (await browserSessions(req)).filter(row =>
+          row.device.userId === outcome.device.userId && row.device.id !== outcome.device.id);
+        const bundle = [fresh, ...others.map(row => row.token)].slice(0, 32).join('.');
+        reply.setCookie(sessionCookie, bundle, {...cookie, expires: outcome.expiresAt});
+        return {state: outcome.state, expiresAt: outcome.expiresAt};
+      }
       return outcome;
     });
 
@@ -231,16 +244,27 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
     });
 
     group.get('/workspace', async req => {
-      const {session, device} = await browserSession(req);
-      const host = hosts.get(device.id);
-      const online = Boolean(host && host.until > Date.now() && host.version === device.authVersion);
-      return {device: device.deviceName, online, ready: online && host!.ready, launch: online && !host!.ready ? host!.launch : null,
-        expiresAt: session.expiresAt, projects: online ? host!.projects : []};
+      const sessions = await browserSessions(req);
+      if (!sessions.length) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
+      const terminals = sessions.map(({session, device}) => {
+        const host = hosts.get(device.id);
+        const online = Boolean(host && host.until > Date.now() && host.version === device.authVersion);
+        return {terminalId: session.id, device: device.deviceName, online, ready: online && host!.ready,
+          launch: online && !host!.ready ? host!.launch : null, expiresAt: session.expiresAt,
+          projects: online ? host!.projects : []};
+      });
+      return {...terminals[0], terminals};
     });
 
     group.post('/workspace/command', async req => {
       sameOrigin(req);
-      const {session, device} = await browserSession(req);
+      const sessions = await browserSessions(req);
+      if (!sessions.length) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
+      const {terminalId} = z.object({terminalId: z.uuid().optional()}).parse(req.query);
+      const selected = terminalId ? sessions.find(row => row.session.id === terminalId)
+        : sessions.length === 1 ? sessions[0] : undefined;
+      if (!selected) throw new ApiError(409, 'REMOTE_TERMINAL_REQUIRED', '请重新选择已授权终端。');
+      const {session, device} = selected;
       const payload = command.parse(req.body);
       const host = hosts.get(device.id);
       if (!host || host.until <= Date.now() || host.version !== device.authVersion)

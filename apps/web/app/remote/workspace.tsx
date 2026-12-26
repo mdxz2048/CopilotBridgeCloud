@@ -6,8 +6,9 @@ import {AppearanceToggle} from '../../components/appearance';
 import styles from './workspace.module.css';
 
 type Project = {id: string; name: string};
-type Workspace = {device: string; online: boolean; ready: boolean; expiresAt: string; projects: Project[];
+type Terminal = {terminalId: string; device: string; online: boolean; ready: boolean; expiresAt: string; projects: Project[];
   launch?: 'available' | 'starting' | 'failed' | null};
+type Workspace = Terminal & {terminals?: Terminal[]};
 type Thread = {id: string; title: string; updatedAt?: number; running?: boolean; unread?: boolean};
 type Conversation = {messages: {id: string; role: 'user' | 'assistant'; text: string}[]; running: boolean;
   updatedAt?: number; status?: string};
@@ -61,6 +62,11 @@ async function request<T>(path: string, body?: object, signal?: AbortSignal): Pr
 
 export function RemoteWorkspace() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [selected, setSelected] = useState('');
+  const terminals = workspace?.terminals ?? (workspace ? [workspace] : []);
+  const currentTerminal = terminals.find(item => item.terminalId === selected) ?? terminals[0];
+  const terminalId = currentTerminal?.terminalId;
+  const commandPath = '/workspace/command' + (terminalId ? '?terminalId=' + terminalId : '');
   const [gate, setGate] = useState('loading');
   const [pair, setPair] = useState<Pair | null>(null);
   const [projectId, setProjectId] = useState('');
@@ -77,10 +83,11 @@ export function RemoteWorkspace() {
   const messageList = useRef<HTMLDivElement>(null);
   const followReplies = useRef(true);
   const activity = useRef<Map<string, Activity> | null>(null);
-  const project = workspace?.projects.find(item => item.id === projectId);
+  const [projectTerminal, setProjectTerminal] = useState('');
+  const project = projectTerminal === terminalId ? currentTerminal?.projects.find(item => item.id === projectId) : undefined;
   const activeProjectId = project?.id;
   const inThread = threadId !== null && Boolean(project);
-  const ready = Boolean(workspace?.online && workspace.ready);
+  const ready = Boolean(currentTerminal?.online && currentTerminal.ready);
 
   useEffect(() => {
     const list = messageList.current;
@@ -97,12 +104,16 @@ export function RemoteWorkspace() {
       setGate(current => current === 'open' ? 'expired' : 'scan');
       return;
     }
-    if (workspaceRequest) setWorkspace(current => current ? {...current, online: false, ready: false} : current);
+    if (workspaceRequest) setWorkspace(current => current ? {...current, online: false, ready: false,
+      terminals: current.terminals?.map(item => ({...item, online: false, ready: false}))} : current);
     setError(err instanceof Error ? err.message : '连接失败。');
   }, []);
 
   const open = useCallback(async (signal?: AbortSignal) => {
     const current = await request<Workspace>('/workspace', undefined, signal);
+    if (signal?.aborted) return;
+    setSelected(previous => current.terminals?.some(item => item.terminalId === previous)
+      ? previous : current.terminalId);
     setWorkspace(current);
     setGate('open');
   }, []);
@@ -156,12 +167,12 @@ export function RemoteWorkspace() {
     let timer: ReturnType<typeof setTimeout>;
     async function refreshThreads() {
       try {
-        const response = await request<{data: Thread[]}>('/workspace/command', {kind: 'threads', projectId: activeProjectId}, controller.signal);
+        const response = await request<{data: Thread[]}>(commandPath, {kind: 'threads', projectId: activeProjectId}, controller.signal);
         if (controller.signal.aborted) return;
         const records = activity.current ??= loadActivity();
         setThreads(response.data.map(thread => ({...thread, ...(typeof thread.running === 'boolean'
-          ? recordActivity(records, thread.id, {running: thread.running, updatedAt: thread.updatedAt})
-          : records.get(thread.id))})));
+          ? recordActivity(records, terminalId + thread.id, {running: thread.running, updatedAt: thread.updatedAt})
+          : records.get(terminalId + thread.id))})));
         saveActivity(records);
       } catch (err) {
         if (!controller.signal.aborted) failure(err);
@@ -171,7 +182,7 @@ export function RemoteWorkspace() {
     }
     void refreshThreads();
     return () => {controller.abort(); clearTimeout(timer);};
-  }, [activeProjectId, ready, revision, failure]);
+  }, [activeProjectId, ready, revision, failure, commandPath, terminalId]);
 
   useEffect(() => {
     if (!activeProjectId || !threadId || !ready) return;
@@ -180,13 +191,13 @@ export function RemoteWorkspace() {
     async function read() {
       let delay = 6000;
       try {
-        const response = await request<{data: Conversation}>('/workspace/command',
+        const response = await request<{data: Conversation}>(commandPath,
           {kind: 'read', projectId: activeProjectId, threadId}, controller.signal);
         if (controller.signal.aborted) return;
         setConversation(response.data);
         const records = activity.current ??= loadActivity();
         const {running, updatedAt} = response.data;
-        const state = recordActivity(records, threadId!, {running, updatedAt}, document.visibilityState === 'visible');
+        const state = recordActivity(records, terminalId + threadId!, {running, updatedAt}, document.visibilityState === 'visible');
         saveActivity(records);
         setThreads(current => current?.map(thread => thread.id === threadId ? {...thread, ...state} : thread) ?? null);
         if (response.data.running) delay = 900;
@@ -197,9 +208,20 @@ export function RemoteWorkspace() {
     }
     void read();
     return () => {controller.abort(); clearTimeout(timer);};
-  }, [activeProjectId, threadId, ready, revision, failure]);
+  }, [activeProjectId, threadId, ready, revision, failure, commandPath, terminalId]);
+
+  useEffect(() => {
+    setProjectId('');
+    setThreadId(null);
+    setThreads(null);
+    setConversation(null);
+    setDraft('');
+    setLaunchError('');
+    setError('');
+  }, [terminalId]);
 
   function selectProject(id: string) {
+    setProjectTerminal(terminalId);
     setProjectId(id);
     setThreads(null);
     selectThread(null);
@@ -219,7 +241,7 @@ export function RemoteWorkspace() {
     setSending(true);
     setError('');
     try {
-      const {data} = await request<{data: Thread}>('/workspace/command', {
+      const {data} = await request<{data: Thread}>(commandPath, {
         kind: 'send', projectId: project.id, threadId: threadId || undefined, text: draft,
       });
       setDraft('');
@@ -237,7 +259,7 @@ export function RemoteWorkspace() {
     if (!project || !threadId || !conversation?.running || sending) return;
     setSending(true);
     try {
-      await request('/workspace/command', {kind: 'stop', projectId: project.id, threadId});
+      await request(commandPath, {kind: 'stop', projectId: project.id, threadId});
       setRevision(value => value + 1);
     } catch (err) {
       failure(err);
@@ -247,14 +269,12 @@ export function RemoteWorkspace() {
   }
 
   async function launchChatGpt() {
-    if (!workspace?.online || ready || !workspace.launch || workspace.launch === 'starting' || launching) return;
+    if (!currentTerminal?.online || ready || !currentTerminal.launch || currentTerminal.launch === 'starting' || launching) return;
     setLaunching(true);
     setLaunchError('');
     try {
-      const {data} = await request<{data: {starting: boolean}}>('/workspace/command', {kind: 'launch'});
-      if (data.starting) setWorkspace(current => current && current.online && !current.ready
-        ? {...current, launch: 'starting'} : current);
-      else await open();
+      await request(commandPath, {kind: 'launch'});
+      await open();
     } catch (err) {
       if (err instanceof RemoteError && err.status === 401) failure(err);
       else setLaunchError(err instanceof Error ? err.message : '启动请求失败，请重试。');
@@ -268,19 +288,25 @@ export function RemoteWorkspace() {
       <span className={styles.mark}><Monitor size={18} /></span>
       <strong>Bridge 远程工作区</strong>
       <div className={styles.appearance}><AppearanceToggle /></div>
-      {workspace && <span className={styles.device}>
-        <i data-online={ready} aria-hidden="true" /><span className={styles.deviceName} title={workspace.device}>{workspace.device}</span>
-        <span className={styles.deviceStatus}>{ready ? '在线' : '未就绪'}</span>
+      {currentTerminal && <span className={styles.device}>
+        <i data-online={ready} aria-hidden="true" /><select aria-label="切换终端" className={styles.deviceName} value={terminalId} disabled={sending || launching}
+          onChange={event => {selectProject(''); setSelected(event.target.value);}}>
+          {terminals.map(item => <option key={item.terminalId} value={item.terminalId}>
+            {item.device}{terminals.filter(other => other.device === item.device).length > 1 ? ' · ' + item.terminalId.slice(0, 6) : ''}
+            {item.online ? item.ready ? '' : ' · 未就绪' : ' · 离线'}
+          </option>)}
+        </select>
+        {ready && <span className={styles.deviceStatus}>在线</span>}
       </span>}
     </header>
-    {workspace?.online && !ready && workspace.launch && <div className={styles.launchBar}>
-      <button type="button" onClick={() => void launchChatGpt()} disabled={launching || workspace.launch === 'starting'}>
-        {launching || workspace.launch === 'starting' ? '正在启动 ChatGPT…' : '远程启动 ChatGPT 客户端'}
+    {currentTerminal?.online && !ready && currentTerminal.launch && <div className={styles.launchBar}>
+      <button type="button" onClick={() => void launchChatGpt()} disabled={launching || currentTerminal.launch === 'starting'}>
+        {launching || currentTerminal.launch === 'starting' ? '正在启动 ChatGPT…' : '远程启动 ChatGPT 客户端'}
       </button>
       {launchError && <span role="alert" className={styles.error}>{launchError}</span>}
-      {!launchError && workspace.launch === 'failed' && <span role="status">ChatGPT 尚未连接，请重试或查看电脑。</span>}
+      {!launchError && currentTerminal.launch === 'failed' && <span role="status">ChatGPT 尚未连接，请重试或查看电脑。</span>}
     </div>}
-    {!workspace ? <div className={styles.gate}>
+    {!currentTerminal ? <div className={styles.gate}>
       <span className={styles.gateIcon}><QrCode size={30} /></span>
       <h1>{gate === 'waiting' ? '回到电脑确认连接' : gate === 'loading' ? '正在检查授权' : '连接你的电脑'}</h1>
       {gate === 'waiting' ? <>
@@ -294,14 +320,14 @@ export function RemoteWorkspace() {
     </div> : <div className={styles.layout} data-stage={inThread ? 'thread' : project ? 'project' : 'projects'}>
       <aside className={styles.sidebar} aria-label="项目">
         <h2>项目</h2>
-        {workspace.projects.map(item => <button key={item.id} className={styles.project}
+        {currentTerminal.projects.map(item => <button key={item.id} className={styles.project}
           type="button" aria-current={item.id === projectId} disabled={sending} onClick={() => selectProject(item.id)}>
           <Folder size={18} /><span>{item.name}</span><ChevronRight size={16} />
         </button>)}
-        {!workspace.projects.length && <p className={styles.muted}>
-          {ready ? '在桌面 App 添加要开放的项目。' : workspace.online ? '电脑上的 ChatGPT 尚未连接。' : '电脑当前离线。'}
+        {!currentTerminal.projects.length && <p className={styles.muted}>
+          {ready ? '在电脑的「远程连接」中勾选要开放的项目。' : currentTerminal.online ? '电脑上的 ChatGPT 尚未连接。' : '电脑当前离线。'}
         </p>}
-        <footer>授权到期 {new Date(workspace.expiresAt).toLocaleDateString('zh-CN')}</footer>
+        <footer>用同一浏览器扫码添加其他电脑。<br />授权到期 {new Date(currentTerminal.expiresAt).toLocaleDateString('zh-CN')}</footer>
       </aside>
       <section className={styles.list} aria-label="会话列表">
         {project ? <>

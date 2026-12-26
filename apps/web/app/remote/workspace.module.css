@@ -58,7 +58,7 @@
 }
 .project, .threadItem { width: 100%; }
 .project span, .threadTitle { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.deviceName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deviceName { color: inherit; background: var(--remote-panel); font: inherit; border: 1px solid var(--remote-line); border-radius: 8px; padding: .4rem; max-width: 40vw; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spinner, .unread { flex: none; display: inline-block; }
 .spinner {
   width: 14px; height: 14px; border: 2px solid var(--remote-line);

@@ -2,6 +2,7 @@ import {createHash, generateKeyPairSync, randomUUID} from 'node:crypto';
 import {readdir, readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import cookie from '@fastify/cookie';
+import {eq} from 'drizzle-orm';
 import {drizzle} from 'drizzle-orm/pglite';
 import Fastify, {type FastifyInstance} from 'fastify';
 import {SignJWT} from 'jose';
@@ -36,6 +37,10 @@ beforeAll(async () => {
       platform: 'windows', appVersion: '0.3.36', publicKeyJwk: jwk}).returning();
     return {token: await issueAccess(user.id, device.id, 'USER', device.authVersion), device: device.deviceId};
   }));
+  const [owner] = await db.select().from(users).where(eq(users.email, 'user-0@example.test'));
+  const [second] = await db.insert(devices).values({userId: owner.id, deviceId: randomUUID(), deviceName: 'Laptop',
+    platform: 'windows', appVersion: '0.3.42', publicKeyJwk: jwk}).returning();
+  desktops.push({token: await issueAccess(owner.id, second.id, 'USER', second.authVersion), device: second.deviceId});
   const {captureDeviceBody} = await import('./device-proof.js');
   const {ApiError} = await import('./errors.js');
   const {registerRemoteWorkspace} = await import('./remote-workspace.js');
@@ -140,3 +145,39 @@ test('requires the desktop owner and original browser, relays an allowed project
   expect((await signed('/revoke', {sessionId: authorization.id})).statusCode).toBe(200);
   expect((await browser('/workspace', session)).statusCode).toBe(401);
 }, 15_000);
+
+
+async function authorize(index: number, existing = '') {
+  const url = (await signed('/pair', {}, index)).json().url;
+  const code = new URLSearchParams(new URL(url).hash.slice(1)).get('pair');
+  const claim = await browser('/pair/claim', existing, {code});
+  const cookie = claim.cookies.find(item => item.name === 'bridge_remote_pairing')!;
+  const [pending] = (await signed('/poll', poll, index)).json().requests;
+  await signed('/pair/' + pending.id, {approve: true}, index);
+  const response = await browser('/pair/status', existing + '; ' + cookie.name + '=' + cookie.value, {});
+  return 'bridge_remote_session=' + response.cookies.find(item => item.name === 'bridge_remote_session')!.value;
+}
+
+test('a browser switches approved hosts without merging accounts or routing by project alone', async () => {
+  const first = await authorize(0);
+  const both = await authorize(2, first);
+  const {terminals} = (await browser('/workspace', both)).json();
+  expect(terminals.map((item: {device: string}) => item.device)).toEqual(['Laptop', 'Fixture PC']);
+  const path = '/workspace/command?terminalId=' + terminals[0].terminalId;
+  const command = {kind: 'threads', projectId: poll.projects[0].id};
+  expect((await browser(path, first, command)).statusCode).toBe(409);
+  expect((await browser('/workspace/command', both, command)).statusCode).toBe(409);
+  const queued = browser(path, both, command);
+  await vi.waitFor(async () => {
+    expect((await signed('/poll', poll)).json().commands).toEqual([]);
+    const [job] = (await signed('/poll', poll, 2)).json().commands;
+    expect(job).toBeDefined();
+    await signed('/result/' + job.id, {ok: true, data: ['Laptop']}, 2);
+  });
+  expect((await queued).json()).toEqual({data: ['Laptop']});
+  await signed('/revoke', {sessionId: terminals[0].terminalId}, 2);
+  expect((await browser(path, both, command)).statusCode).toBe(409);
+  expect((await browser('/workspace', both)).json().terminals).toEqual([terminals[1]]);
+  const other = await authorize(1, both);
+  expect((await browser('/workspace', other)).json().terminals).toEqual([expect.objectContaining({device: 'Other PC'})]);
+});
