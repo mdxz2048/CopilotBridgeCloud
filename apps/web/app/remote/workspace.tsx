@@ -1,66 +1,34 @@
 'use client';
 
 import {ArrowLeft, ArrowUp, ChevronRight, Folder, MessageSquare, Monitor, Plus, QrCode, Square} from 'lucide-react';
-import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppearanceToggle} from '../../components/appearance';
+import {loadActivity, recordActivity, saveActivity, type Activity} from './activity';
+import {request, RemoteError} from './request';
+import {MobileWorkspace, type Extras} from './mobile';
 import styles from './workspace.module.css';
 
-type Project = {id: string; name: string};
-type Terminal = {terminalId: string; device: string; online: boolean; ready: boolean; expiresAt: string; projects: Project[];
+export type Project = {id: string; name: string};
+export type Terminal = {terminalId: string; composer?: boolean; device: string; online: boolean; ready: boolean; expiresAt: string; projects: Project[];
   launch?: 'available' | 'starting' | 'failed' | null};
 type Workspace = Terminal & {terminals?: Terminal[]};
-type Thread = {id: string; title: string; updatedAt?: number; running?: boolean; unread?: boolean};
-type Conversation = {messages: {id: string; role: 'user' | 'assistant'; text: string}[]; running: boolean;
+export type Thread = {id: string; title: string; updatedAt?: number; running?: boolean; unread?: boolean};
+export type Conversation = {messages: {id: string; role: 'user' | 'assistant'; text: string}[]; running: boolean;
   updatedAt?: number; status?: string};
 type Pair = {state: string; comparison?: string; expiresAt?: string};
-type Activity = {running: boolean; unread: boolean; updatedAt?: number};
-const activityKey = 'bridge.remote.thread-activity';
-
-function loadActivity(): Map<string, Activity> {
-  try {return new Map(Object.entries(JSON.parse(localStorage.getItem(activityKey) ?? '{}')));}
-  catch {return new Map();}
-}
-
-function recordActivity(activity: Map<string, Activity>, id: string, current: Omit<Activity, 'unread'>, viewed = false) {
-  const previous = activity.get(id);
-  if (previous?.updatedAt !== undefined && current.updatedAt !== undefined && current.updatedAt < previous.updatedAt)
-    return previous;
-  const updated = current.updatedAt !== undefined && previous?.updatedAt !== undefined && current.updatedAt > previous.updatedAt;
-  const unread = viewed && !current.running ? false : Boolean(previous?.unread ||
-    (!current.running && previous && (previous.running || updated)));
-  activity.delete(id);
-  const next = {...current, unread, updatedAt: current.updatedAt ?? previous?.updatedAt};
-  activity.set(id, next);
-  return next;
-}
-
-function saveActivity(activity: Map<string, Activity>) {
-  while (activity.size > 400) activity.delete(activity.keys().next().value!);
-  try {localStorage.setItem(activityKey, JSON.stringify(Object.fromEntries(activity)));} catch {}
-}
-
 function Spinner({label}: {label: string}) {
   return <span className={styles.spinner} role="img" aria-label={label} title={label} />;
 }
 
-class RemoteError extends Error {
-  constructor(message: string, readonly status: number) {
-    super(message);
-  }
-}
-
-async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const res = await fetch('/api/v1/remote' + path, {
-    method: body ? 'POST' : 'GET',
-    headers: body ? {'Content-Type': 'application/json'} : undefined,
-    body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal,
-  });
-  const json = await res.json().catch(() => null);
-  if (!res.ok || !json) throw new RemoteError(json?.error?.message ?? '远程服务暂不可用，请稍后重试。', res.status);
-  return json as T;
-}
-
 export function RemoteWorkspace() {
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    const query = matchMedia('(max-width: 850px)');
+    const update = () => setMobile(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [selected, setSelected] = useState('');
   const terminals = workspace?.terminals ?? (workspace ? [workspace] : []);
@@ -70,6 +38,7 @@ export function RemoteWorkspace() {
   const [gate, setGate] = useState('loading');
   const [pair, setPair] = useState<Pair | null>(null);
   const [projectId, setProjectId] = useState('');
+  const [mobileTitle, setMobileTitle] = useState('');
   const [threadId, setThreadId] = useState<string | null>(null);
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
@@ -162,7 +131,7 @@ export function RemoteWorkspace() {
   }, [gate, open, failure]);
 
   useEffect(() => {
-    if (!activeProjectId || !ready) return;
+    if (mobile || !activeProjectId || !ready) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refreshThreads() {
@@ -182,7 +151,7 @@ export function RemoteWorkspace() {
     }
     void refreshThreads();
     return () => {controller.abort(); clearTimeout(timer);};
-  }, [activeProjectId, ready, revision, failure, commandPath, terminalId]);
+  }, [mobile, activeProjectId, ready, revision, failure, commandPath, terminalId]);
 
   useEffect(() => {
     if (!activeProjectId || !threadId || !ready) return;
@@ -211,6 +180,7 @@ export function RemoteWorkspace() {
   }, [activeProjectId, threadId, ready, revision, failure, commandPath, terminalId]);
 
   useEffect(() => {
+    if (projectTerminal === terminalId && activeProjectId) return;
     setProjectId('');
     setThreadId(null);
     setThreads(null);
@@ -218,7 +188,7 @@ export function RemoteWorkspace() {
     setDraft('');
     setLaunchError('');
     setError('');
-  }, [terminalId]);
+  }, [terminalId, projectTerminal, activeProjectId]);
 
   function selectProject(id: string) {
     setProjectTerminal(terminalId);
@@ -235,19 +205,22 @@ export function RemoteWorkspace() {
     setError('');
   }
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
+  async function sendMessage(extras: Extras = {}) {
     if (!project || !ready || !draft.trim() || sending || conversation?.running) return;
     setSending(true);
     setError('');
     try {
       const {data} = await request<{data: Thread}>(commandPath, {
-        kind: 'send', projectId: project.id, threadId: threadId || undefined, text: draft,
+        kind: 'send', ...extras, projectId: project.id, threadId: threadId || undefined, text: draft,
       });
+      followReplies.current = true;
+      if (!threadId) setMobileTitle(data.title || draft);
       setDraft('');
       setThreadId(data.id);
-      setConversation(current => ({messages: current?.messages ?? [], running: true}));
+      setConversation(current => ({messages: [...(current?.messages ?? []),
+        {id: 'pending-' + Date.now(), role: 'user', text: draft}], running: true}));
       setRevision(value => value + 1);
+      return true;
     } catch (err) {
       failure(err);
     } finally {
@@ -268,12 +241,12 @@ export function RemoteWorkspace() {
     }
   }
 
-  async function launchChatGpt() {
-    if (!currentTerminal?.online || ready || !currentTerminal.launch || currentTerminal.launch === 'starting' || launching) return;
+  async function launchChatGpt(target = currentTerminal) {
+    if (!target?.online || target.ready || !target.launch || target.launch === 'starting' || launching) return;
     setLaunching(true);
     setLaunchError('');
     try {
-      await request(commandPath, {kind: 'launch'});
+      await request('/workspace/command?terminalId=' + target.terminalId, {kind: 'launch'});
       await open();
     } catch (err) {
       if (err instanceof RemoteError && err.status === 401) failure(err);
@@ -282,6 +255,20 @@ export function RemoteWorkspace() {
       setLaunching(false);
     }
   }
+
+  if (mobile && currentTerminal) return <MobileWorkspace
+    terminals={terminals} selected={currentTerminal} project={project} title={mobileTitle || threads?.find(t => t.id === threadId)?.title || ''}
+    threadId={threadId} conversation={conversation} sending={sending} draft={draft} setDraft={setDraft}
+    activity={activity} messageList={messageList} followReplies={followReplies} error={error || launchError} failure={failure}
+    send={sendMessage} stop={stop} launch={launchChatGpt} launching={launching}
+    choose={(terminal, target, thread) => {
+      setSelected(terminal.terminalId);
+      setProjectTerminal(terminal.terminalId);
+      setProjectId(target.id);
+      setThreads(null);
+      setMobileTitle(thread?.title ?? '');
+      selectThread(thread?.id ?? '');
+    }} back={() => selectProject('')} />;
 
   return <main className={styles.surface}>
     <header className={styles.header}>
@@ -363,7 +350,7 @@ export function RemoteWorkspace() {
           {conversation?.running && <div className={styles.running} role="status"><Spinner label="正在运行" /></div>}
           {conversation?.status && <p className={styles.muted} role="status">{conversation.status}</p>}
         </div>
-        <form className={styles.composer} onSubmit={send}>
+        <form className={styles.composer} onSubmit={event => {event.preventDefault(); void sendMessage();}}>
           {error && <p className={styles.error} role="alert">{error}</p>}
           <div className={styles.inputRow}>
             <textarea aria-label="消息" placeholder={ready ? '给 Codex 发送消息' : '等待电脑连接'} rows={2}

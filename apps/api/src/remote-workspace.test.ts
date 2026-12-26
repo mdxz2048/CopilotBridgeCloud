@@ -181,3 +181,20 @@ test('a browser switches approved hosts without merging accounts or routing by p
   const other = await authorize(1, both);
   expect((await browser('/workspace', other)).json().terminals).toEqual([expect.objectContaining({device: 'Other PC'})]);
 });
+
+test('mobile composer requires desktop support and relays image and reasoning options', async () => {
+  const session = await authorize(0);
+  const payload = {kind:'send', projectId:poll.projects[0].id, text:'check', model:'demo', effort:'medium',
+    image:'data:image/jpeg;base64,YQ=='};
+  expect((await browser('/workspace/command',session,payload)).statusCode).toBe(409);
+  const updated = {...poll, composer:true};
+  await signed('/poll',updated);
+  expect((await browser('/workspace',session)).json().composer).toBe(true);
+  const pending = browser('/workspace/command',session,payload);
+  await vi.waitFor(async () => {
+    const [job] = (await signed('/poll',updated)).json().commands;
+    expect(job).toMatchObject(payload);
+    await signed('/result/' + job.id,{ok:true,data:{id:randomUUID()}});
+  });
+  expect((await pending).statusCode).toBe(200);
+});
