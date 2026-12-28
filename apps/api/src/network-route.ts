@@ -16,6 +16,20 @@ const AttemptSchema = z.object({
   mode: z.enum(['direct', 'relay', 'https']),
   latencyMs: z.number().int().min(0).max(600000).nullable(),
   discovery: z.enum(['direct', 'derp', 'peer_relay', 'timeout', 'no_response']),
+  details: z.object({
+    startedAt: z.number().int().positive(),
+    ready: z.boolean(),
+    restun: z.enum(['requested', 'error', 'skipped']),
+    pingMs: z.number().int().nonnegative().max(600000),
+    retryAt: z.number().int().nonnegative(),
+    network: z.object({
+      checkedAt: z.number().int().positive(),
+      udp: z.boolean(),
+      ipv6: z.boolean(),
+      mapping: z.enum(['varies', 'stable', 'unknown']),
+      regionMs: z.record(z.string().regex(/^9[0-9]{2}v[46]$/), z.number().int().min(0).max(60000)),
+    }).strict().optional(),
+  }).strict().optional(),
 }).strict().refine(attempt => (attempt.latencyMs === null) === (attempt.mode === 'https'));
 
 export function registerNetworkRoute(app: FastifyInstance) {
