@@ -100,3 +100,16 @@ export const bailianModelPresets: BailianModelPreset[] = [
 export const bailianModelIds = bailianModelPresets.map(preset => preset.id);
 export const bailianReasoningModels = bailianModelPresets.filter(preset => preset.reasoning).map(preset => preset.id);
 export const findBailianPreset = (id: string) => bailianModelPresets.find(preset => preset.id === id);
+
+// Keep the full price reference for historical usage and import one model per vendor.
+export const defaultBailianModelIds = [
+  'qwen4-max',
+  'glm-5.3',
+  'kimi-k3.1-pro',
+  'deepseek-v4.1-flash-1214',
+] as const;
+export const defaultBailianModels = defaultBailianModelIds.map(id => {
+  const preset = findBailianPreset(id);
+  if (!preset) throw new Error(`Missing Bailian preset: ${id}`);
+  return preset;
+});

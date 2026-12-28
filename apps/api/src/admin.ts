@@ -11,7 +11,7 @@ import { nextPeriod } from './logic.js';
 import { providerFor, DeepSeekProvider, isBailianProvider, isDeepSeekProvider, OpenAIProvider, isOpenAIProvider } from './provider.js';
 import { probeOpenAIResponses } from './native-provider-probe.js';
 import { declaredOpenAICapabilities, openAIModelPresets } from './openai-catalog.js';
-import { bailianModelPresets, bailianReasoningModels } from './bailian-catalog.js';
+import { defaultBailianModels, bailianReasoningModels } from './bailian-catalog.js';
 import { currentRatePolicy, UserLimitsSchema } from './rate-policy.js';
 import { currentBillingMode } from './billing-mode.js';
 import { encryptSecret, decryptSecret, hashPassword } from './security.js';
@@ -479,10 +479,8 @@ export async function registerAdmin(app: FastifyInstance) {
     let catalog: string[];
     try { catalog = await adapter.listModels(); }
     catch (error) { throw new ApiError(400, 'PROVIDER_AUTH_REQUIRED', `百炼连接检查失败：${error instanceof Error ? error.message : 'UNREACHABLE'}`); }
-    // One reviewed model per family/tier; image/audio/embedding models cannot be
-    // driven through the desktop Responses bridge and stay out of this catalog.
-    const results: Array<{ preset: typeof bailianModelPresets[number]; status: 'READY' | 'CONFIGURED' | 'FAILED' | 'MISSING'; checked?: Awaited<ReturnType<typeof probeOpenAIResponses>>; message?: string }> = [];
-    for (const preset of bailianModelPresets) {
+    const results: Array<{ preset: typeof defaultBailianModels[number]; status: 'READY' | 'CONFIGURED' | 'FAILED' | 'MISSING'; checked?: Awaited<ReturnType<typeof probeOpenAIResponses>>; message?: string }> = [];
+    for (const preset of defaultBailianModels) {
       const listed = catalog.includes(preset.id);
       if (!data.verifyGeneration) { results.push({ preset, status: listed ? 'CONFIGURED' : 'MISSING' }); continue; }
       try { results.push({ preset, status: 'READY', checked: await probeOpenAIResponses(adapter, preset.id, preset.reasoning) }); }
@@ -496,6 +494,7 @@ export async function registerAdmin(app: FastifyInstance) {
     }
     const rows = await db.transaction(async tx => {
       await tx.select().from(providers).where(eq(providers.id, id)).for('update');
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('archived_models',0))`);
       if (data.apiKey) {
         const secret = encryptSecret(data.apiKey);
         await tx.insert(providerCredentials).values({ providerId: id, ...secret })
@@ -504,7 +503,7 @@ export async function registerAdmin(app: FastifyInstance) {
       const ready = results.some(result => result.status === 'READY');
       await tx.update(providers).set({ baseUrl: endpoint, enabled: ready,
         config: { ...provider.config, catalogConfigured: true, nativeReasoningModels: bailianReasoningModels,
-          bailianModels: bailianModelPresets.map(preset => preset.id) } }).where(eq(providers.id, id));
+          bailianModels: defaultBailianModels.map(preset => preset.id) } }).where(eq(providers.id, id));
       const imported: Array<typeof models.$inferSelect> = [];
       for (const result of results) {
         if (result.status === 'MISSING') continue;
@@ -521,12 +520,12 @@ export async function registerAdmin(app: FastifyInstance) {
               defaultReasoningMode: preset.reasoning ? 'auto' : 'normal', responsesProfile: 'openai',
               generationVerified: false, evidence: 'bailian-unverified' };
         const publicId = `bailian/${preset.id}`;
-        const values = { providerId: id, providerModelId: preset.id, publicId, displayName: preset.name,
-          enabled: isReady, supportsTools: true, supportsVision: preset.vision, supportsReasoning: preset.reasoning,
+        const values = { providerId: id, providerModelId: preset.id, publicId, displayName: `${preset.name}（百炼）`,
+          enabled: false, supportsTools: true, supportsVision: preset.vision, supportsReasoning: preset.reasoning,
           supportsStreaming: true, contextWindow: preset.contextWindow, maxOutputTokens: preset.maxOutputTokens,
           usageWeight: '1', sortOrder: preset.sortOrder };
         await tx.insert(models).values(values).onConflictDoUpdate({ target: models.publicId, set: {
-          displayName: values.displayName, enabled: values.enabled, supportsTools: true, supportsVision: values.supportsVision,
+          displayName: values.displayName, supportsTools: true, supportsVision: values.supportsVision,
           supportsReasoning: values.supportsReasoning, supportsStreaming: true, contextWindow: values.contextWindow,
           maxOutputTokens: values.maxOutputTokens, sortOrder: values.sortOrder } });
         const [model] = await tx.select().from(models).where(eq(models.publicId, publicId)).limit(1);
@@ -537,6 +536,11 @@ export async function registerAdmin(app: FastifyInstance) {
             set: { enabled: isReady, nativeProtocols: ['responses'], healthStatus: isReady ? 'READY' : result.status === 'FAILED' ? 'UNAVAILABLE' : 'UNKNOWN',
               healthCheckedAt: isReady || result.status === 'FAILED' ? new Date() : null, cooldownUntil: null, capabilities } });
         imported.push(model);
+      }
+      const [archive] = await tx.select().from(systemSettings).where(eq(systemSettings.key,'archived_models')).limit(1);
+      if (archive) {
+        const ids = archivedModelIds(archive.value).filter(modelId => !imported.some(model => model.id === modelId));
+        await tx.update(systemSettings).set({value:{ids},updatedAt:new Date()}).where(eq(systemSettings.key,'archived_models'));
       }
       await tx.insert(auditLogs).values({ actorId: a.user.id, action: 'BAILIAN_CATALOG_IMPORTED', targetType: 'PROVIDER', targetId: id,
         metadata: { endpoint, credentialChanged: Boolean(data.apiKey), verifyGeneration: data.verifyGeneration,

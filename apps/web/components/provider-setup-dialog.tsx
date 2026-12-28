@@ -83,7 +83,7 @@ export function ProviderSetupDialog({ provider, onClose, onReady }: {
       const readyCount=result.results.filter(item=>item.status==='READY').length;
       const failed=result.results.filter(item=>item.status==='FAILED'||item.status==='MISSING');
       setReady(readyCount>0);
-      setMessage(`已导入 ${readyCount} 个通过生成检查的模型${failed.length?`；未通过：${failed.map(item=>`${item.name}（${item.status==='MISSING'?'目录中不存在':item.message??'检查失败'}）`).join('、')}`:''}。请配置费率和套餐权限后再开放给用户。`);
+      setMessage(`通过生成检查 ${readyCount} 个模型${failed.length?`；未通过：${failed.map(item=>`${item.name}（${item.status==='MISSING'?'目录中不存在':item.message??'检查失败'}）`).join('、')}`:''}。请在模型管理中启用所需模型，再单独分配权限。`);
     } catch(error) {
       const value=error as {message?:string;requestId?:string};setMessage(`${value.message??'连接或能力检查失败，请重试。'}${value.requestId?` · 请求 ID：${value.requestId}`:''}`);
     } finally {setBusy(false);}
@@ -104,11 +104,11 @@ export function ProviderSetupDialog({ provider, onClose, onReady }: {
           <label><input type="checkbox" checked={verifyGeneration} onChange={event=>setVerifyGeneration(event.target.checked)}/> 执行生成检查（少量付费）</label>
           <p>模型目录不等于生成验证。检查成功后启用连接实例与模型，再到用户管理分配权限。</p>
           <button type="button" className="button button-small" disabled={busy||!modelId.trim()} onClick={()=>void connectOpenAI()}>{busy?'正在保存…':verifyGeneration?'检查所选模型':'保存所选模型'}</button></>
-        : kind === 'BAILIAN' ? <><p>阿里云百炼（DashScope）提供原生 Responses 接口。填写百炼工作空间的 compatible-mode 地址，服务器会按类别导入最新模型并逐项检查文本、思考与工具能力。</p>
+        : kind === 'BAILIAN' ? <><p>阿里云百炼（DashScope）提供原生 Responses 接口。填写百炼工作空间的 compatible-mode 地址，每家厂商默认导入一款模型，DeepSeek 使用 1214。</p>
           <div className="field"><label htmlFor="bailian-base-url">百炼兼容模式地址</label><input id="bailian-base-url" value={baseUrl} placeholder="https://llm-xxxx.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" onChange={event=>setBaseUrl(event.target.value)}/></div>
           <div className="field"><label htmlFor="bailian-api-key">百炼 API Key（留空保留现有密钥）</label><input id="bailian-api-key" type="password" autoComplete="new-password" value={key} onChange={event=>setKey(event.target.value)}/></div>
           <label><input type="checkbox" checked={verifyGeneration} onChange={event=>setVerifyGeneration(event.target.checked)}/> 执行生成检查（每个模型少量付费）</label>
-          <p>检查失败的模型保持停用。桌面端图片以 data URL 发送，百炼当前只接受可下载的图片地址，因此图片输入暂不开放。</p>
+          <p>新导入的模型默认停用。通过检查后可在模型管理中手动启用。</p>
           <button type="button" className="button button-small" disabled={busy||!baseUrl.trim()} onClick={()=>void connectBailian()}>{busy?'正在导入并检查…':'保存连接并导入精选模型'}</button></>
         : kind === 'DEEPSEEK' ? <><p>输入管理员管理的 DeepSeek API Key；密钥在服务端加密保存，页面不会回显。</p>
           <div className="field"><label htmlFor="provider-api-key">DeepSeek API Key</label><input id="provider-api-key" type="password" autoComplete="new-password" value={key} onChange={event => setKey(event.target.value)}/></div>

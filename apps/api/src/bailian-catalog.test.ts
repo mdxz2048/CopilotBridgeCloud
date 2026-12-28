@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {bailianModelIds,bailianModelPresets,bailianReasoningModels,findBailianPreset} from './bailian-catalog.js';
+import {defaultBailianModelIds,defaultBailianModels,bailianModelIds,bailianModelPresets,bailianReasoningModels,findBailianPreset} from './bailian-catalog.js';
 import {defaultMoneyPolicy} from './money-pricing.js';
 import {modelPriceReference,referenceRates} from './model-price-reference.js';
 
@@ -12,6 +12,10 @@ describe('curated Aliyun Bailian catalog',()=>{
     expect(bailianModelIds).toContain('deepseek-v4.1-flash-1017');
     expect(bailianModelIds).toContain('deepseek-v4.1-flash-1214');
     expect(bailianModelPresets).toHaveLength(11);
+  });
+  it('imports the chosen default model for each vendor',()=>{
+    expect(defaultBailianModelIds).toEqual(['qwen4-max','glm-5.3','kimi-k3.1-pro','deepseek-v4.1-flash-1214']);
+    expect(defaultBailianModels.map(model=>model.id)).toEqual(defaultBailianModelIds);
   });
   it('declares reasoning only for models verified to emit reasoning output',()=>{
     expect(bailianReasoningModels).toContain('qwen4-max');
