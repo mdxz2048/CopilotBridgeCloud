@@ -17,6 +17,15 @@ CREATE TABLE IF NOT EXISTS network_diagnostics.snapshots (
   network jsonb NOT NULL,
   PRIMARY KEY (sampled_at, node_id)
 );
+CREATE INDEX IF NOT EXISTS snapshots_device ON network_diagnostics.snapshots(device_id,sampled_at);
+CREATE TABLE IF NOT EXISTS network_diagnostics.gateway (
+  device_id uuid NOT NULL REFERENCES public.devices(id) ON DELETE CASCADE,
+  node_id text NOT NULL,
+  measured_at timestamptz NOT NULL,
+  payload jsonb NOT NULL,
+  PRIMARY KEY (device_id,node_id,measured_at)
+);
+CREATE INDEX IF NOT EXISTS gateway_retention ON network_diagnostics.gateway(measured_at);
 CREATE OR REPLACE FUNCTION network_diagnostics.capture() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_TABLE_NAME = 'network_route_status' THEN
