@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, del, patch, post, put, type Usage } from '../lib/api';
 import styles from './admin-users.module.css';
 import { AdminPasswordReset } from './admin-password-reset';
+import { AdminTerminalEvents } from './admin-terminal-events';
 import { AdminUserDetails } from './admin-user-details';
 import { AdminUsageReview } from './admin-usage-review';
 
@@ -14,6 +15,7 @@ type Detail = {user:{email:string;status:string;role:string};wallet:{balance:num
 const online = (device:Device) => device.status==='ACTIVE' && device.lastSeenAt!==null && Date.now()-Date.parse(device.lastSeenAt)<300000;
 
 export function AdminUserDialog({userId,onClose,onChanged}:{userId:string;onClose:()=>void;onChanged:()=>void}) {
+  const [showRecords,setShowRecords]=useState(false);
   const [tab,setTab]=useState('status');
   const [statusDraft,setStatusDraft]=useState('ACTIVE'),[direction,setDirection]=useState<1|-1>(1),[reason,setReason]=useState('');
   const dialog=useRef<HTMLDialogElement>(null), adjustment=useRef<{direction:number;key:string}|null>(null);
@@ -53,7 +55,12 @@ export function AdminUserDialog({userId,onClose,onChanged}:{userId:string;onClos
 <div hidden={tab!=="plan"}><section className="panel"><h3>套餐类型</h3><div className="field"><label htmlFor="user-plan">套餐</label><select id="user-plan" value={planCode} disabled={busy} onChange={event=>setPlanCode(event.target.value)}><option value="">未分配</option>{plans.map(plan=><option key={plan.id} value={plan.code}>{plan.name}</option>)}</select></div><p>保存后更新用户的套餐权限。正常账号使用资格长期有效；季度套餐赠送额度仍按套餐规则到期。人工开通不代表已付款。</p><button className="mini-button" disabled={busy||!planCode||planCode===detail.plan?.code} onClick={()=>void run(()=>post('/api/v1/admin/subscriptions/grant',{userId,planCode,days:planCode==='QUARTER'?90:30}),'套餐已更新，请核对可使用的模型')}>保存套餐</button></section></div>
 <div hidden={tab!=="models"}><section className="panel"><h3>可使用的模型</h3><div className="model-choice-grid">{models.map(model=><label key={model.id} className="model-choice"><input type="checkbox" checked={selected.includes(model.id)} disabled={busy} onChange={event=>setSelected(ids=>event.target.checked?[...ids,model.id]:ids.filter(id=>id!==model.id))}/><span>{model.displayName}<br/><small>{!model.enabled?'模型停用':effective.includes(model.id)?'当前可用':'当前未生效'}</small></span></label>)}</div><button className="mini-button" disabled={busy} onClick={()=>void run(()=>put(`/api/v1/admin/users/${userId}/models`,{modelIds:selected}),'模型权限已保存')}>保存模型</button></section></div>
 <div hidden={tab!=="devices"}><section className="panel"><h3>在线设备 / 最大设备</h3><p>在线 {detail.devices.filter(online).length} 台 · 已授权 {detail.devices.filter(device=>device.status==='ACTIVE').length} 台。在线按最近 5 分钟活动判断。</p><div className="field"><label htmlFor="user-max-devices">最大设备数</label><input id="user-max-devices" type="number" min={1} max={100} value={maxDevices} disabled={busy} onChange={event=>setMaxDevices(event.target.value)}/></div><button className="mini-button" disabled={busy||!Number.isInteger(Number(maxDevices))||Number(maxDevices)<1||Number(maxDevices)>100} onClick={()=>void run(()=>put(`/api/v1/admin/users/${userId}/devices-limit`,{maxDevices:Number(maxDevices)}),'最大设备数已保存')}>保存设备上限</button><p>降低上限不自动踢出已有设备；可在下方停用设备。</p>{detail.devices.length?<div className="table-wrap"><table className={`data-table ${styles.deviceTable}`}><thead><tr><th>设备</th><th>状态</th><th>最近活动</th><th>操作</th></tr></thead><tbody>{detail.devices.map(device=><tr key={device.id}><td>{device.deviceName}<br/><small style={{overflowWrap:"anywhere"}}>设备号：{device.deviceId}</small></td><td>{online(device)?'在线':device.status==='ACTIVE'?'离线':'已停用'}</td><td>{device.lastSeenAt?new Date(device.lastSeenAt).toLocaleString('zh-CN'):'—'}</td><td><button className="mini-button" disabled={busy} onClick={()=>void run(()=>patch(`/api/v1/admin/devices/${device.id}`,{status:device.status==='ACTIVE'?'REVOKED':'ACTIVE'}),'设备状态已更新')}>{device.status==='ACTIVE'?'停用':'恢复'}</button></td></tr>)}</tbody></table></div>:<p>暂无设备。</p>}</section></div>
-<details className={styles.more}><summary>记录与安全 · 历史记录、风险核对、重置密码</summary><AdminPasswordReset userId={userId} busy={busy} setBusy={setBusy} onChanged={()=>{setRevision(v=>v+1);onChanged();}}/><p>待核对 {Number(detail.billingRisks.pendingReview)} 条 · 待结算 {Number(detail.billingRisks.unpaidRequests)} 条，¥{(Number(detail.billingRisks.unpaidPoints)/10000).toFixed(4)}。异常不会自动锁定账号。</p><AdminUsageReview userId={userId} onReviewed={()=>setRevision(value=>value+1)}/><AdminUserDetails key={`${userId}-${revision}`} userId={userId}/>{detail.user.role!=='ADMIN'&&<button className="mini-button danger" disabled={busy} onClick={()=>void remove()}>删除用户</button>}</details>
+{(tab==='status'||tab==='devices')&&<AdminTerminalEvents key={userId} userId={userId}/>}
+<details className={styles.more} onToggle={event=>setShowRecords(event.currentTarget.open)}>
+  <summary>网络链路与历史记录</summary>
+  {showRecords&&<AdminUserDetails key={`${userId}-${revision}`} userId={userId}/>}
+</details>
+<details className={styles.more}><summary>账户安全与风险核对</summary><AdminPasswordReset userId={userId} busy={busy} setBusy={setBusy} onChanged={()=>{setRevision(v=>v+1);onChanged();}}/><p>待核对 {Number(detail.billingRisks.pendingReview)} 条 · 待结算 {Number(detail.billingRisks.unpaidRequests)} 条，¥{(Number(detail.billingRisks.unpaidPoints)/10000).toFixed(4)}。异常不会自动锁定账号。</p><AdminUsageReview userId={userId} onReviewed={()=>setRevision(value=>value+1)}/>{detail.user.role!=='ADMIN'&&<button className="mini-button danger" disabled={busy} onClick={()=>void remove()}>删除用户</button>}</details>
     </>}
   </div></div></dialog>;
 }

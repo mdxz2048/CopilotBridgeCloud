@@ -40,8 +40,10 @@ export async function heartbeatDevice(device:Device,ip:string) {
 export function registerOnlineEvents(app:FastifyInstance) {
   app.get('/api/v1/admin/online-events',async req=>{
     await admin(req);
-    const query=z.object({email:z.string().trim().max(320).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(30)}).parse(req.query);
-    const where=and(eq(auditLogs.action,'USER_ONLINE'),query.email?ilike(users.email,`%${query.email}%`):undefined);
+    const query=z.object({terminalUserId:z.uuid().optional(),email:z.string().trim().max(320).optional(),page:z.coerce.number().int().min(1).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(30)}).parse(req.query);
+    const where=and(eq(auditLogs.action,'USER_ONLINE'),
+      query.terminalUserId?and(eq(auditLogs.actorId,query.terminalUserId),eq(auditLogs.targetType,'DEVICE')):undefined,
+      query.email?ilike(users.email,`%${query.email}%`):undefined);
     const [count]=await db.select({total:sql<number>`count(*)`}).from(auditLogs).innerJoin(users,eq(users.id,auditLogs.actorId)).where(where);
     const rows=await db.select({id:auditLogs.id,email:users.email,metadata:auditLogs.metadata,createdAt:auditLogs.createdAt})
       .from(auditLogs).innerJoin(users,eq(users.id,auditLogs.actorId)).where(where).orderBy(desc(auditLogs.createdAt),desc(auditLogs.id)).limit(query.pageSize).offset((query.page-1)*query.pageSize);

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import styles from './admin-users.module.css';
 import { api, patch } from '../lib/api';
 
 type Detail = {
@@ -13,7 +14,7 @@ type Finance = {
   transactions: Array<{ id: string; type: string; points: number; createdAt: string }>;
 };
 type NetworkDevice = {
-  id: string; networkEnabled: boolean;
+  id: string; appVersion: string; networkEnabled: boolean;
   binding: { id: string; status: string; stableNodeId: string | null; updatedAt: string } | null;
   route: { mode: string; latencyMs: number | null; measuredAt: string; reportedAt: string } | null;
   attempts?: Array<{ measuredAt: number; mode: string; latencyMs: number | null; discovery: string }>;
@@ -94,59 +95,40 @@ export function AdminUserDetails({ userId }: { userId: string }) {
     return () => controller.abort();
   }, [userId, revision]);
 
-  async function toggleDevice(id: string, status: string) {
-    if (!window.confirm(status === 'ACTIVE' ? '确定停用此设备？' : '确定恢复此设备？')) return;
-    setBusy(true); setError('');
-    try {
-      await patch(`/api/v1/admin/devices/${id}`, { status: status === 'ACTIVE' ? 'REVOKED' : 'ACTIVE' });
-      setRevision(value => value + 1);
-    } catch (reason) { setError((reason as { message?: string }).message ?? '设备操作失败。'); }
-    finally { setBusy(false); }
-  }
-
   if (error && !detail) return <p className="error-text" role="alert">{error} <button className="mini-button" onClick={() => setRevision(value => value + 1)}>重试</button></p>;
   if (!detail || !finance || !activity) return <p role="status">正在读取用户详情…</p>;
   return <div>
     {error && <p className="error-text" role="alert">{error}</p>}
-    <div className="stat-grid"><div className="stat"><span className="stat-label">账号</span><strong>{detail.user.status}</strong><small>{detail.user.email}</small></div>
-      <div className="stat"><span className="stat-label">人民币余额</span><strong>¥{(finance.wallet.balance/10000).toFixed(4)}</strong><small>以服务端钱包为准</small></div>
-      <div className="stat"><span className="stat-label">活跃设备</span><strong>{detail.devices.filter(device => device.status === 'ACTIVE').length}</strong></div>
-      <div className="stat"><span className="stat-label">邀请人数</span><strong>{activity.inviteCount}</strong><small>最近 100 条记录；{activity.referredBy ? '由其他用户邀请' : '未填写邀请'}</small></div></div>
-    <h3>设备</h3>
+    <h3>终端链路</h3>
     {networkError && <p className="error-text" role="alert">{networkError} <button className="mini-button" onClick={() => refreshNetwork(value => value + 1)}>重试</button></p>}
-    {detail.devices.length ? <div className="table-wrap"><table className="data-table">
-      <thead><tr><th>名称</th><th>设备号</th><th>终端状态</th><th>最后活动</th><th>Headscale 接入</th><th>节点状态</th><th>最近上报链路</th><th>延迟</th><th>测量时间</th><th>打洞记录</th><th>Headscale 操作</th><th>终端操作</th></tr></thead>
-      <tbody>{detail.devices.map(device => {
-        const current = network?.devices.find(entry => entry.id === device.id);
-        const binding = current?.binding;
-        const route = current?.route;
-        const removable = binding?.status === 'BOUND' || binding?.status === 'ENROLLING';
-        return <tr key={device.id}>
-          <td>{device.deviceName}</td><td><code>{device.deviceId}</code></td><td>{device.status}</td><td>{formatTime(device.lastSeenAt)}</td>
-          <td>{current ? current.networkEnabled ? (device.status === 'ACTIVE' && detail.user.status === 'ACTIVE' ? '允许' : '终端或账号已停用') : '禁用' : '—'}</td>
-          <td>{current ? binding ? nodeStatusName[binding.status] ?? binding.status : '未绑定' : '—'}
-            {binding?.stableNodeId && <div><small>节点 {binding.stableNodeId}</small></div>}</td>
-          <td>{route ? routeModeName(route.mode) : current ? '暂无上报' : '—'}</td>
-          <td>{route?.latencyMs != null ? route.latencyMs + ' ms' : '—'}</td>
-          <td>{formatTime(route?.measuredAt ?? null)}</td>
-          <td>{current?.attempts?.length ? <details>
-            <summary>最近 {current.attempts.length} 次</summary>
-            <ul>{current.attempts.map(attempt => <li key={attempt.measuredAt}>
-              {new Date(attempt.measuredAt).toLocaleString('zh-CN')} · {discoveryName[attempt.discovery]} · {routeModeName(attempt.mode)}
-              {attempt.latencyMs !== null && ` ${attempt.latencyMs} ms`}
-            </li>)}</ul>
-          </details> : '—'}</td>
-          <td>{current && <>
-            <button className="mini-button" disabled={busy || !removable} onClick={() => void changeNetwork(device.id, 'remove')}>移除节点</button>
-            <button className="mini-button" disabled={busy} onClick={() => void changeNetwork(device.id, current.networkEnabled ? 'disable' : 'enable')}>{current.networkEnabled ? '禁用接入' : '恢复接入'}</button>
-          </>}</td>
-          <td><button className="mini-button" disabled={busy} onClick={() => void toggleDevice(device.id, device.status)}>{device.status === 'ACTIVE' ? '停用终端' : '恢复终端'}</button></td>
-        </tr>;
-      })}</tbody>
-    </table></div> : <p>暂无设备。</p>}
-    <h3>服务开通记录</h3>{detail.subscriptions.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>状态</th><th>周期截止</th></tr></thead><tbody>{detail.subscriptions.map(entry => <tr key={entry.id}><td>{entry.status}</td><td>{new Date(entry.currentPeriodEnd).toLocaleString('zh-CN')}</td></tr>)}</tbody></table></div> : <p>暂无开通记录。当前不提供自动续费。</p>}
-    <h3>余额记录</h3>{finance.transactions.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>时间</th><th>类型</th><th>变动</th></tr></thead><tbody>{finance.transactions.map(entry => <tr key={entry.id}><td>{new Date(entry.createdAt).toLocaleString('zh-CN')}</td><td>{entry.type}</td><td>¥{(entry.points/10000).toFixed(4)}</td></tr>)}</tbody></table></div> : <p>暂无点数流水。测算用量不代表实际扣费。</p>}
-    <h3>邀请情况</h3>{activity.invited.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>注册时间</th><th>状态</th></tr></thead><tbody>{activity.invited.map((entry, index) => <tr key={`${entry.registeredAt}-${index}`}><td>{new Date(entry.registeredAt).toLocaleString('zh-CN')}</td><td>{entry.status}</td></tr>)}</tbody></table></div> : <p>暂无邀请记录。</p>}
-    <h3>付款记录</h3>{activity.orders.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>时间</th><th>金额</th><th>状态</th></tr></thead><tbody>{activity.orders.map(entry => <tr key={entry.id}><td>{new Date(entry.createdAt).toLocaleString('zh-CN')}</td><td>¥{entry.amount}</td><td>{entry.status}</td></tr>)}</tbody></table></div> : <p>暂无付款记录。当前没有自动续费。</p>}
+    {detail.devices.length ? detail.devices.map(device => {
+      const current=network?.devices.find(entry=>entry.id===device.id);
+      const binding=current?.binding;
+      const route=current?.route;
+      const removable=binding?.status==='BOUND'||binding?.status==='ENROLLING';
+      return <details key={device.id} className={styles.history}>
+        <summary>{device.deviceName} · {route?routeModeName(route.mode):current?'暂无上报':'—'}
+          {route?.latencyMs!=null&&` · ${route.latencyMs} ms`}
+          <small>最近测量 {formatTime(route?.measuredAt??null)}</small>
+        </summary>
+        <p>设备号 {device.deviceId} · {current?.appVersion||'版本未知'} · {device.status==='ACTIVE'?'已授权':'已停用'}</p>
+        <p>Headscale {current?current.networkEnabled?(device.status==='ACTIVE'&&detail.user.status==='ACTIVE'?'允许接入':'终端或账号已停用'):'禁用':'—'}
+          {' · '}{binding?nodeStatusName[binding.status]??binding.status:'未绑定'} {binding?.stableNodeId}</p>
+        <strong>打洞记录</strong>
+        {current?.attempts?.length?<ul>{current.attempts.map(attempt=><li key={attempt.measuredAt}>
+          {new Date(attempt.measuredAt).toLocaleString('zh-CN')} · {discoveryName[attempt.discovery]??attempt.discovery} · {routeModeName(attempt.mode)}
+          {attempt.latencyMs!==null&&` ${attempt.latencyMs} ms`}
+        </li>)}</ul>:<p>暂无客户端探测记录</p>}
+        {current&&<>
+          <button className="mini-button" disabled={busy||!removable} onClick={()=>void changeNetwork(device.id,'remove')}>移除节点</button>
+          <button className="mini-button" disabled={busy} onClick={()=>void changeNetwork(device.id,current.networkEnabled?'disable':'enable')}>{current.networkEnabled?'禁用接入':'恢复接入'}</button>
+        </>}
+      </details>;
+    }):<p>暂无设备。</p>}
+    <p>邀请人数 {activity.inviteCount} · {activity.referredBy?'由其他用户邀请':'未填写邀请'}</p>
+    <details className={styles.history}><summary>服务开通记录</summary>{detail.subscriptions.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>状态</th><th>周期截止</th></tr></thead><tbody>{detail.subscriptions.map(entry => <tr key={entry.id}><td>{entry.status}</td><td>{new Date(entry.currentPeriodEnd).toLocaleString('zh-CN')}</td></tr>)}</tbody></table></div> : <p>暂无开通记录。当前不提供自动续费。</p>}</details>
+    <details className={styles.history}><summary>余额记录</summary>{finance.transactions.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>时间</th><th>类型</th><th>变动</th></tr></thead><tbody>{finance.transactions.map(entry => <tr key={entry.id}><td>{new Date(entry.createdAt).toLocaleString('zh-CN')}</td><td>{entry.type}</td><td>¥{(entry.points/10000).toFixed(4)}</td></tr>)}</tbody></table></div> : <p>暂无点数流水。测算用量不代表实际扣费。</p>}</details>
+    <details className={styles.history}><summary>邀请情况</summary>{activity.invited.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>注册时间</th><th>状态</th></tr></thead><tbody>{activity.invited.map((entry, index) => <tr key={`${entry.registeredAt}-${index}`}><td>{new Date(entry.registeredAt).toLocaleString('zh-CN')}</td><td>{entry.status}</td></tr>)}</tbody></table></div> : <p>暂无邀请记录。</p>}</details>
+    <details className={styles.history}><summary>付款记录</summary>{activity.orders.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>时间</th><th>金额</th><th>状态</th></tr></thead><tbody>{activity.orders.map(entry => <tr key={entry.id}><td>{new Date(entry.createdAt).toLocaleString('zh-CN')}</td><td>¥{entry.amount}</td><td>{entry.status}</td></tr>)}</tbody></table></div> : <p>暂无付款记录。当前没有自动续费。</p>}</details>
   </div>;
 }
