@@ -16,9 +16,11 @@ type NetworkDevice = {
   id: string; networkEnabled: boolean;
   binding: { id: string; status: string; stableNodeId: string | null; updatedAt: string } | null;
   route: { mode: string; latencyMs: number | null; measuredAt: string; reportedAt: string } | null;
+  attempts?: Array<{ measuredAt: number; mode: string; latencyMs: number | null; discovery: string }>;
 };
 type NetworkInfo = { devices: NetworkDevice[] };
 const routeModeName = (mode: string) => mode === 'direct' ? '直连' : mode === 'relay' ? '中继' : mode === 'https' ? 'HTTPS' : mode;
+const discoveryName: Record<string, string> = { direct: '已发现直连', derp: '收到 DERP 回复', peer_relay: '收到节点中继回复', timeout: '探测超时', no_response: '未收到有效回复' };
 const nodeStatusName: Record<string, string> = { ENROLLING: '注册中', BOUND: '已绑定', REVOKING: '移除中', REVOKED: '已移除' };
 const formatTime = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN') : '—';
 type NetworkAction = 'remove' | 'disable' | 'enable';
@@ -113,7 +115,7 @@ export function AdminUserDetails({ userId }: { userId: string }) {
     <h3>设备</h3>
     {networkError && <p className="error-text" role="alert">{networkError} <button className="mini-button" onClick={() => refreshNetwork(value => value + 1)}>重试</button></p>}
     {detail.devices.length ? <div className="table-wrap"><table className="data-table">
-      <thead><tr><th>名称</th><th>设备号</th><th>终端状态</th><th>最后活动</th><th>Headscale 接入</th><th>节点状态</th><th>最近上报链路</th><th>延迟</th><th>测量时间</th><th>Headscale 操作</th><th>终端操作</th></tr></thead>
+      <thead><tr><th>名称</th><th>设备号</th><th>终端状态</th><th>最后活动</th><th>Headscale 接入</th><th>节点状态</th><th>最近上报链路</th><th>延迟</th><th>测量时间</th><th>打洞记录</th><th>Headscale 操作</th><th>终端操作</th></tr></thead>
       <tbody>{detail.devices.map(device => {
         const current = network?.devices.find(entry => entry.id === device.id);
         const binding = current?.binding;
@@ -127,6 +129,13 @@ export function AdminUserDetails({ userId }: { userId: string }) {
           <td>{route ? routeModeName(route.mode) : current ? '暂无上报' : '—'}</td>
           <td>{route?.latencyMs != null ? route.latencyMs + ' ms' : '—'}</td>
           <td>{formatTime(route?.measuredAt ?? null)}</td>
+          <td>{current?.attempts?.length ? <details>
+            <summary>最近 {current.attempts.length} 次</summary>
+            <ul>{current.attempts.map(attempt => <li key={attempt.measuredAt}>
+              {new Date(attempt.measuredAt).toLocaleString('zh-CN')} · {discoveryName[attempt.discovery]} · {routeModeName(attempt.mode)}
+              {attempt.latencyMs !== null && ` ${attempt.latencyMs} ms`}
+            </li>)}</ul>
+          </details> : '—'}</td>
           <td>{current && <>
             <button className="mini-button" disabled={busy || !removable} onClick={() => void changeNetwork(device.id, 'remove')}>移除节点</button>
             <button className="mini-button" disabled={busy} onClick={() => void changeNetwork(device.id, current.networkEnabled ? 'disable' : 'enable')}>{current.networkEnabled ? '禁用接入' : '恢复接入'}</button>

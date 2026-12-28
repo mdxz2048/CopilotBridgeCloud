@@ -1,6 +1,7 @@
 import { NewPasswordSchema, replacePassword } from './passwords.js';
 import type { FastifyInstance } from 'fastify';
 import { db, auditLogs, billingOrders, devices, models, modelInstances, planModelAccess, plans, providerCredentials, providers, refreshTokens, releases, subscriptions, systemSettings, usageRecords, usageEvents, userModelAccess, users, webSessions, rateCards, rateCardVersions, networkBindings, networkRouteStatus } from '@bridge/db';
+import { networkAttemptHistory } from '@bridge/db';
 import { queueNetworkRevocation } from '@bridge/db';
 import { and, desc, eq, ilike, inArray, sql, ne } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -171,14 +172,18 @@ export async function registerAdmin(app: FastifyInstance) {
     const rows = await db.select().from(devices).where(eq(devices.userId, id));
     if (!rows.length) return { devices: [] };
     const ids = rows.map(d => d.id);
-    const bindings = await db.select().from(networkBindings).where(inArray(networkBindings.deviceId, ids)).orderBy(desc(networkBindings.createdAt));
-    const routes = await db.select().from(networkRouteStatus).where(inArray(networkRouteStatus.deviceId, ids));
+    const [bindings, routes, histories] = await Promise.all([
+      db.select().from(networkBindings).where(inArray(networkBindings.deviceId, ids)).orderBy(desc(networkBindings.createdAt)),
+      db.select().from(networkRouteStatus).where(inArray(networkRouteStatus.deviceId, ids)),
+      db.select().from(networkAttemptHistory).where(inArray(networkAttemptHistory.deviceId, ids)),
+    ]);
     return { devices: rows.map(d => {
       const binding = bindings.find(b => b.deviceId === d.id) ?? null;
       const route = routes.find(r => r.deviceId === d.id) ?? null;
       return { id: d.id, deviceId: d.deviceId, deviceName: d.deviceName, platform: d.platform, appVersion: d.appVersion,
         status: d.status, lastSeenAt: d.lastSeenAt, networkEnabled: d.networkEnabled,
         binding: binding ? { id: binding.id, status: binding.status, stableNodeId: binding.stableNodeId, updatedAt: binding.updatedAt } : null,
+        attempts: histories.find(history => history.deviceId === d.id)?.attempts ?? [],
         route: route ? { mode: route.mode, latencyMs: route.latencyMs, measuredAt: route.measuredAt, reportedAt: route.reportedAt } : null };
     }) };
   });

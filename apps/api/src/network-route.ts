@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { db, networkRouteStatus } from '@bridge/db';
+import { db, networkAttemptHistory, networkRouteStatus } from '@bridge/db';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { actor, ApiError } from './core.js';
@@ -11,7 +11,38 @@ const RouteSchema = z.object({
   measuredAt: z.number().int().positive(),
 }).strict();
 
+const AttemptSchema = z.object({
+  measuredAt: z.number().int().positive(),
+  mode: z.enum(['direct', 'relay', 'https']),
+  latencyMs: z.number().int().min(0).max(600000).nullable(),
+  discovery: z.enum(['direct', 'derp', 'peer_relay', 'timeout', 'no_response']),
+}).strict().refine(attempt => (attempt.latencyMs === null) === (attempt.mode === 'https'));
+
 export function registerNetworkRoute(app: FastifyInstance) {
+  app.post('/api/v1/network/attempts', async (req, reply) => {
+    const a = await actor(req, true);
+    if (!a.device) throw new ApiError(401, 'DEVICE_PROOF_INVALID');
+    const body = z.array(AttemptSchema).min(1).max(3).parse(req.body);
+    const now = Date.now();
+    const attempts = [...new Map(body.filter(attempt => Math.abs(now - attempt.measuredAt) <= 10 * 60_000)
+      .map(attempt => [attempt.measuredAt, attempt])).values()].sort((left, right) => right.measuredAt - left.measuredAt);
+    if (!attempts.length) return reply.code(204).send();
+    await db.execute(sql`
+      insert into ${networkAttemptHistory} (device_id, attempts)
+      values (${a.device.id}, ${JSON.stringify(attempts)}::jsonb)
+      on conflict (device_id) do update set attempts = (
+        select jsonb_agg(attempt order by (attempt->>'measuredAt')::bigint desc)
+        from (
+          select distinct on ((attempt->>'measuredAt')::bigint) attempt
+          from jsonb_array_elements(${networkAttemptHistory.attempts} || excluded.attempts) with ordinality as samples(attempt, position)
+          order by (attempt->>'measuredAt')::bigint desc, position
+          limit 3
+        ) recent
+      )
+    `);
+    return reply.code(204).send();
+  });
+
   app.post('/api/v1/network/route', async (req, reply) => {
     const a = await actor(req, true);
     if (!a.device) throw new ApiError(401, 'DEVICE_PROOF_INVALID');

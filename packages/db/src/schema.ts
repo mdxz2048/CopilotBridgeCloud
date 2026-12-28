@@ -130,6 +130,20 @@ export const networkRouteStatus = pgTable('network_route_status', {
   check('network_route_latency_valid', sql`(${t.mode} = 'https' and ${t.latencyMs} is null) or (${t.mode} in ('direct','relay') and ${t.latencyMs} is not null and ${t.latencyMs} >= 0)`),
 ]);
 
+export type NetworkAttempt = {
+  measuredAt: number;
+  mode: 'direct' | 'relay' | 'https';
+  latencyMs: number | null;
+  discovery: 'direct' | 'derp' | 'peer_relay' | 'timeout' | 'no_response';
+};
+
+export const networkAttemptHistory = pgTable('network_attempt_history', {
+  deviceId: uuid('device_id').primaryKey().references(() => devices.id, {onDelete: 'cascade'}),
+  attempts: jsonb('attempts').$type<NetworkAttempt[]>().notNull(),
+}, t => [
+  check('network_attempt_count', sql`jsonb_typeof(${t.attempts}) = 'array' and jsonb_array_length(${t.attempts}) between 1 and 3`),
+]);
+
 export const deviceProofs = pgTable('device_proofs', {
   id: id(), deviceId: uuid('device_id').notNull().references(() => devices.id), jti: uuid('jti').notNull().unique(),
   createdAt: created(),
