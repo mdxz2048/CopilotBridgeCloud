@@ -103,3 +103,54 @@ test('legacy desktop, narrow dark screen, project filter and text attachment',as
   await expect(page.getByLabel('发送消息')).toBeInViewport();
   if (process.env.REMOTE_SHOTS) await page.screenshot({path:process.env.REMOTE_SHOTS + '/dark.png'});
 });
+
+test('mobile transfers the original document and downloads a project file', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  const terminal = {terminalId:'desktop',device:'Windows', files:true, composer:true, online:true, ready:true,
+    projects:[{id:'p',name:'示例项目'}]};
+  const file = Buffer.alloc(524300, 65);
+  const path = 'Bridge Files/upload-abc123/测试.pdf';
+  const chunks:Buffer[] = [];
+  let sent = false;
+  await page.route('**/api/v1/remote/**', async route => {
+    const req = route.request();
+    if (req.url().endsWith('/workspace')) return route.fulfill({json:{...terminal,terminals:[terminal]}});
+    if (req.url().endsWith('/status')) return route.fulfill({json:{state:'EXPIRED'}});
+    const body = req.postDataJSON();
+    let data:unknown;
+    switch (body.kind) {
+      case 'threads': data=[{id:'t',title:'示例会话'}]; break;
+      case 'models': data=[]; break;
+      case 'read': data={running:false,messages:sent ? [{role:'user',text:'请总结',files:[path],id:'u'}] : []}; break;
+      case 'upload': {
+        const bytes = Buffer.from(body.data,'base64');
+        chunks.push(bytes);
+        const offset = body.offset + bytes.length;
+        data = {offset,path:offset === file.length ? path : undefined};
+        break;
+      }
+      case 'send':
+        expect(body).toMatchObject({threadId:'t',projectId:'p',attachment:path,text:'请总结'});
+        sent=true;
+        data={id:'t'};
+        break;
+      case 'files': data=[{name:'报告.pdf',directory:false}]; break;
+      case 'download': data={stamp:1,size:file.length,data:file.subarray(body.offset,body.offset+524288).toString('base64')}; break;
+    }
+    return route.fulfill({json:{data}});
+  });
+  await page.goto('/remote');
+  await page.getByText('示例会话').click();
+  await page.getByLabel('添加',{exact:true}).click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'),page.getByText('文件、音频或视频').click()]);
+  await chooser.setFiles({name:'测试.pdf',mimeType:'application/pdf',buffer:file});
+  await page.getByLabel('消息',{exact:true}).fill('请总结');
+  await page.getByLabel('发送消息').click();
+  await expect(page.getByRole('button',{name:'测试.pdf'})).toBeVisible();
+  expect(Buffer.concat(chunks).equals(file)).toBe(true);
+  await page.getByLabel('项目文件').click();
+  const [download] = await Promise.all([page.waitForEvent('download'),page.getByText('报告.pdf').click()]);
+  expect(download.suggestedFilename()).toBe('报告.pdf');
+  const {readFile} = await import('node:fs/promises');
+  expect((await readFile(await download.path())).equals(file)).toBe(true);
+});

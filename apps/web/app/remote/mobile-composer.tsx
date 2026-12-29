@@ -1,3 +1,4 @@
+import {formats} from './files';
 import {useEffect, useRef, useState} from 'react';
 import {ArrowUp, Camera, Check, ChevronRight, Image as Photo, Paperclip, Mic, Plus, SlidersHorizontal, Square, X} from 'lucide-react';
 import type {Project, Terminal} from './workspace';
@@ -11,9 +12,9 @@ type Dictation = {
 };
 type VoiceWindow = Window & {SpeechRecognition?: new () => Dictation; webkitSpeechRecognition?: new () => Dictation};
 
-export type Extras = {model?: string; effort?: string; image?: string};
+export type Extras = {file?:File; model?: string; effort?: string; image?: string};
 type Model = {model: string; name: string; efforts: string[]; defaultEffort: string};
-type Props = {terminal: Terminal; project: Project; sending: boolean; running: boolean;
+type Props = {progress:number | null; cancel:() => void; terminal: Terminal; project: Project; sending: boolean; running: boolean;
   draft: string; setDraft: (value: string) => void; send: (extras: Extras) => Promise<boolean | undefined>;
   stop: () => void; error: string};
 const labels: Record<string,string> = {none:'关闭', minimal:'最低', low:'低', medium:'中', high:'高', xhigh:'超高', max:'最高'};
@@ -44,6 +45,8 @@ export function Composer(p: Props) {
   const [models, setModels] = useState<Model[] | null>(null);
   const [chosen, setChosen] = useState<Model>();
   const [effort, setEffort] = useState('');
+  const [attachment,setAttachment] = useState<File>();
+  const picker = useRef<HTMLInputElement>(null);
   const [image, setImage] = useState('');
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState('');
@@ -75,7 +78,7 @@ export function Composer(p: Props) {
   const photos = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const expanded = focused || !!draft || !!popup || !!image || !!chosen || running;
+  const expanded = focused || !!draft || !!popup || !!image || !!attachment || !!chosen || running;
   const steps = chosen?.efforts ?? [];
   const progress = Math.max(0, steps.indexOf(effort)) / Math.max(1, steps.length - 1);
   const disabled = sending || listening || busy || !terminal.ready || !terminal.online;
@@ -98,7 +101,11 @@ export function Composer(p: Props) {
     input.value = '';
     setBusy(true); setIssue('');
     try {
-      if (isImage) setImage(await photo(picked));
+      if (terminal.files && (isImage || input === picker.current)) {
+        if (!picked.size || picked.size > 104857600) throw Error('请选择 100 MB 以内的非空文件。');
+        setAttachment(picked);
+        setImage('');
+      } else if (isImage) setImage(await photo(picked));
       else {
         if (picked.size > 64000) throw Error('文件过大，请选择较短的文本。');
         const text = new TextDecoder('utf-8',{fatal:true}).decode(await picked.arrayBuffer());
@@ -113,11 +120,12 @@ export function Composer(p: Props) {
   function pick(input: HTMLInputElement | null) {setPopup('');input?.click();}
   return <form className={s.composer} onSubmit={async event => {
     event.preventDefault();
-    if (disabled || running || !draft.trim()) return;
+    if (disabled || running || (!draft.trim() && !attachment)) return;
     setPopup('');setIssue('');
-    if (await p.send({model:chosen?.model, effort:effort || undefined, image:image || undefined})) setImage('');
+    if (await p.send({file:attachment, model:chosen?.model, effort:effort || undefined, image:image || undefined})) {setImage(''); setAttachment(undefined);}
   }}>
     {(p.error || issue) && <p role="alert">{p.error || issue}</p>}
+    {terminal.files && <input hidden ref={picker} type="file" accept={formats} onChange={e => void attach(e.target,false)}/>}
     <input hidden ref={camera} type="file" capture="environment" accept="image/*" onChange={e => void attach(e.target,true)}/>
     <input hidden ref={photos} type="file" accept="image/*" onChange={e => void attach(e.target,true)}/>
     <input hidden ref={file} type="file" accept="text/*,.md,.json,.csv,.log,.js,.py,.ts" onChange={e => void attach(e.target,false)}/>
@@ -128,6 +136,7 @@ export function Composer(p: Props) {
             <button type="button" onClick={() => pick(camera.current)}><Camera/>相机</button>
             <button type="button" onClick={() => pick(photos.current)}><Photo/>照片</button>
           </>}
+          {terminal.files && <button type="button" onClick={() => pick(picker.current)}><Paperclip/>文件、音频或视频</button>}
           <button type="button" onClick={() => pick(file.current)}><Paperclip/>插入文本文件</button>
           {terminal.composer && <button type="button" onClick={() => setPopup('models')}><SlidersHorizontal/>模型与推理强度</button>}
         </> : popup === 'models' ? <>
@@ -152,6 +161,9 @@ export function Composer(p: Props) {
           <button type="button" onClick={() => setPopup('')}>完成</button>
         </>}
       </div></>}
+    {p.progress !== null ? <button type="button" onClick={p.cancel}>上传 {p.progress}% · 取消</button>
+      : attachment && <button type="button" disabled={sending} style={{maxWidth:'100%',overflowWrap:'anywhere'}}
+        onClick={() => setAttachment(undefined)}><Paperclip size={16}/>{attachment.name}<X size={16}/></button>}
     <div className={s.box} data-expanded={expanded}>
       {image && <button type="button" aria-label="移除图片" disabled={sending} className={s.preview} onClick={() => setImage('')}>
         <img alt="待发送图片" src={image}/><X size={16}/></button>}
@@ -163,10 +175,10 @@ export function Composer(p: Props) {
         onPointerDown={e => e.preventDefault()} onClick={() => setPopup(effort ? 'effort' : 'models')}>
         <b>{chosen?.name || chosen?.model || '跟随电脑'}</b>{effort && <span>{labels[effort] ?? effort}</span>}{terminal.composer && <ChevronRight size={14}/>}</button>}
       {running ? <button type="button" className={s.send} aria-label="停止生成" disabled={sending} onClick={p.stop}><Square size={15} fill="currentColor"/></button>
-        : Recognition && (!draft || listening) ? <button type="button" className={s.mic} aria-label={listening ? '结束听写' : '语音输入'}
+        : Recognition && !attachment && (!draft || listening) ? <button type="button" className={s.mic} aria-label={listening ? '结束听写' : '语音输入'}
           onPointerDown={e => e.preventDefault()} onClick={dictate} disabled={!listening && disabled}>
           {listening ? <Square size={16} fill="currentColor"/> : <Mic size={21}/>}</button>
-        : <button className={s.send} aria-label="发送消息" disabled={disabled || !draft.trim()}><ArrowUp size={21}/></button>}
+        : <button className={s.send} aria-label="发送消息" disabled={disabled || (!draft.trim() && !attachment)}><ArrowUp size={21}/></button>}
     </div>
   </form>;
 }

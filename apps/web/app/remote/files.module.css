@@ -1,0 +1,15 @@
+.dialog {
+  margin:auto; width:min(92vw,480px); max-height:75dvh; padding:16px 20px;
+  border:0; border-radius:20px; color:var(--ink,CanvasText); background:var(--paper,Canvas);
+  box-shadow:0 10px 52px #0002; font:inherit; overflow:auto; text-align:left;
+}
+.dialog::backdrop { background:#0005; }
+.dialog header { display:flex; align-items:center; justify-content:space-between; gap:10px; overflow-wrap:anywhere; }
+.dialog.dialog button, .download.download button {
+  display:flex; align-items:center; gap:8px; justify-content:flex-start; color:inherit; cursor:pointer;
+  background:none; border:0; padding:9px 0; min-height:42px; text-align:left; overflow-wrap:anywhere; font-size:14px;
+}
+.dialog small {opacity:.72; font-size:12px;}
+.dialog svg, .download svg {flex:none;}
+.download.download button {color:var(--blue,#147bd1);}
+.download img, .picture {display:block; max-width:100%; max-height:220px; border-radius:12px; margin-top:6px;}

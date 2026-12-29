@@ -1,3 +1,4 @@
+import {Attachments, ProjectFiles} from './files';
 import {useEffect, useRef, useState, type RefObject} from 'react';
 import {Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, Folder, Monitor,
   Pin, PinOff, Plus, RefreshCw, Search, SquarePen, Volume2, X, AudioLines, LayoutGrid, MessagesSquare} from 'lucide-react';
@@ -14,7 +15,7 @@ type Target = {terminal: Terminal; project: Project};
 type Row = Target & {thread: Thread};
 type Props = {
   terminals: Terminal[]; selected: Terminal; project?: Project; title: string; threadId: string | null;
-  conversation: Conversation | null; sending: boolean; draft: string; setDraft: (value: string) => void;
+  progress: number | null; cancel: () => void; conversation: Conversation | null; sending: boolean; draft: string; setDraft: (value: string) => void;
   activity: RefObject<Map<string,Activity> | null>;
   messageList: RefObject<HTMLDivElement | null>; followReplies: RefObject<boolean>;
   error: string; failure: (error: unknown) => void; send: (extras: Extras) => Promise<boolean | undefined>;
@@ -160,6 +161,7 @@ export function MobileWorkspace(p: Props) {
         onClick={() => chat ? p.back() : setPopup('computers')}>{chat ? <ChevronLeft/> : <Monitor size={20}/>}</button>
       {chat ? <div className={s.title}><strong>{p.title || (threadId ? '会话详情' : '新建会话')}</strong>
         <small>{selected.device} · {project.name}</small></div> : <strong className={s.center}>Codex</strong>}
+      {chat && <ProjectFiles key={project.id} terminal={selected} project={project}/>}
       <div className={s.circle}>
         {chat && last && window.speechSynthesis && <button aria-label="朗读最新回复" onClick={() => speak(last.id,last.text)}><AudioLines size={20}/></button>}
         <button aria-label="更多" onClick={() => setPopup('more')}><Ellipsis/></button>
@@ -209,9 +211,10 @@ export function MobileWorkspace(p: Props) {
       }}>
         {!threadId && <div className={s.empty}><MessagesSquare/><strong>想在这个项目里做什么？</strong><small>{project.name}</small></div>}
         {threadId && !conversation && <p className={s.hint}>正在读取消息…</p>}
-        {conversation?.messages.map(line => line.role === 'user' ? <div key={line.id} className={s.bubble}>{line.text}</div> :
+        {conversation?.messages.map(line => line.role === 'user' ? <div key={line.id} className={s.bubble}>{line.text.replace(/\n\n\[[^\n]+\]\(Bridge Files\/upload-.+\)$/, "")}<Attachments target={{terminal:selected,project}} line={line}/></div> :
           <article key={line.id}><Markdown skipHtml disallowedElements={['img']} components={{a: ({children, href}) =>
             href?.startsWith('https://') ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>}}>{line.text}</Markdown>
+            <Attachments target={{terminal:selected,project}} line={line}/>
             <div className={s.actions}><button aria-label="复制回复" onClick={async () => {
               try {await navigator.clipboard.writeText(line.text); setCopied(line.id);} catch {setNotice('请长按回复选择并复制文字。');}
             }}>{copied === line.id ? <Check/> : <Copy/>}</button>
@@ -221,7 +224,7 @@ export function MobileWorkspace(p: Props) {
         {conversation?.running && <small role="status">正在处理…</small>}
         {conversation?.status && <small>{conversation.status}</small>}
       </section>
-      <Composer key={key({terminal:selected,project})} terminal={selected} project={project}
+      <Composer progress={p.progress} cancel={p.cancel} key={key({terminal:selected,project})+threadId} terminal={selected} project={project}
         sending={p.sending} running={!!conversation?.running} draft={p.draft} setDraft={p.setDraft}
         send={p.send} stop={p.stop} error={p.error || notice}/>
     </>}

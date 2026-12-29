@@ -119,6 +119,22 @@ test('requires the desktop owner and original browser, relays an allowed project
   expect((await signed('/result/' + dispatched!.id, {ok: true, data: ['owned']})).statusCode).toBe(200);
   expect((await queued).json()).toEqual({data: ['owned']});
 
+  const upload = {kind:'upload', projectId:poll.projects[0].id, uploadId:randomUUID(),
+    offset:0, size:3, data:'YWJj', name:'示例.pdf'};
+  expect((await browser('/workspace/command', session, upload)).statusCode).toBe(409);
+  const capable = {...poll, files:true};
+  await signed('/poll', capable);
+  expect((await browser('/workspace', session)).json().files).toBe(true);
+  expect((await browser('/workspace/command', session, {...upload,projectId:randomUUID()})).statusCode).toBe(404);
+  const transfer = browser('/workspace/command',session,upload);
+  let chunk;
+  await vi.waitFor(async () => {
+    [chunk] = (await signed('/poll',capable)).json().commands;
+    expect(chunk).toMatchObject(upload);
+  });
+  await signed('/result/'+chunk!.id,{ok:true,data:{offset:3}});
+  expect((await transfer).json()).toEqual({data:{offset:3}});
+
   const sleeping = {...poll, ready: false, projects: []};
   await signed('/poll', sleeping);
   expect((await browser('/workspace', session)).json()).toMatchObject({online: true, ready: false, launch: null});
@@ -197,4 +213,21 @@ test('mobile composer requires desktop support and relays image and reasoning op
     await signed('/result/' + job.id,{ok:true,data:{id:randomUUID()}});
   });
   expect((await pending).statusCode).toBe(200);
+});
+
+test('records only remote status changes and omits project details from diagnostics', async () => {
+  const info = vi.spyOn(app.log, 'info');
+  try {
+    const update = {...poll, stage: 'connected'};
+    await signed('/poll', update, 1);
+    await signed('/poll', update, 1);
+    await signed('/poll', {...update, ready: false, stage: 'waiting_runtime', projects: []}, 1);
+    const events = info.mock.calls.filter(call => call[1] === 'remote.desktop.status');
+    expect(events).toEqual([
+      [{deviceId: expect.any(String), stage: 'connected', ready: true, projectCount: 1}, 'remote.desktop.status'],
+      [{deviceId: expect.any(String), stage: 'waiting_runtime', ready: false, projectCount: 0}, 'remote.desktop.status'],
+    ]);
+  } finally {
+    info.mockRestore();
+  }
 });

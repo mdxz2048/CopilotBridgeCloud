@@ -6,14 +6,15 @@ import {AppearanceToggle} from '../../components/appearance';
 import {loadActivity, recordActivity, saveActivity, type Activity} from './activity';
 import {request, RemoteError} from './request';
 import {MobileWorkspace, type Extras} from './mobile';
+import {Attachments, ProjectFiles, formats, upload} from './files';
 import styles from './workspace.module.css';
 
 export type Project = {id: string; name: string};
-export type Terminal = {terminalId: string; composer?: boolean; device: string; online: boolean; ready: boolean; expiresAt: string; projects: Project[];
+export type Terminal = {terminalId: string; files?:boolean; composer?: boolean; device: string; online: boolean; ready: boolean; expiresAt: string; projects: Project[];
   launch?: 'available' | 'starting' | 'failed' | null};
 type Workspace = Terminal & {terminals?: Terminal[]};
 export type Thread = {id: string; title: string; updatedAt?: number; running?: boolean; unread?: boolean};
-export type Conversation = {messages: {id: string; role: 'user' | 'assistant'; text: string}[]; running: boolean;
+export type Conversation = {messages: {id: string; role: 'user' | 'assistant'; text: string; files?:string[]; image?:string}[]; running: boolean;
   updatedAt?: number; status?: string};
 type Pair = {state: string; comparison?: string; expiresAt?: string};
 function Spinner({label}: {label: string}) {
@@ -43,6 +44,13 @@ export function RemoteWorkspace() {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [draft, setDraft] = useState('');
+  const [file,setFile] = useState<File>();
+  const [progress,setProgress] = useState<number | null>(null);
+  const transfer = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setFile(undefined);
+    return () => transfer.current?.abort();
+  }, [threadId,projectId,terminalId]);
   const [sending, setSending] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState('');
@@ -206,24 +214,38 @@ export function RemoteWorkspace() {
   }
 
   async function sendMessage(extras: Extras = {}) {
-    if (!project || !ready || !draft.trim() || sending || conversation?.running) return;
+    const selectedFile = extras.file ?? file;
+    if (!project || !ready || (!draft.trim() && !selectedFile) || sending || conversation?.running) return;
+    const text = draft.trim() || '请查看附件 ' + selectedFile?.name;
+    const controller = new AbortController();
+    transfer.current = controller;
     setSending(true);
     setError('');
     try {
+      let attachment: string | undefined;
+      if (selectedFile) {
+        setProgress(0);
+        attachment = await upload({terminal:currentTerminal,project},selectedFile,setProgress,controller.signal);
+        setProgress(null);
+      }
+      if (controller.signal.aborted) return;
       const {data} = await request<{data: Thread}>(commandPath, {
-        kind: 'send', ...extras, projectId: project.id, threadId: threadId || undefined, text: draft,
+        kind: 'send', model: extras.model, effort: extras.effort, image: extras.image, attachment, projectId: project.id, threadId: threadId || undefined, text,
       });
       followReplies.current = true;
-      if (!threadId) setMobileTitle(data.title || draft);
+      if (!threadId) setMobileTitle(data.title || text);
+      setFile(undefined);
       setDraft('');
       setThreadId(data.id);
       setConversation(current => ({messages: [...(current?.messages ?? []),
-        {id: 'pending-' + Date.now(), role: 'user', text: draft}], running: true}));
+        {id: 'pending-' + Date.now(), role: 'user', text, files:attachment ? [attachment] : []}], running: true}));
       setRevision(value => value + 1);
       return true;
     } catch (err) {
-      failure(err);
+      if (!controller.signal.aborted) failure(err);
     } finally {
+      transfer.current = null;
+      setProgress(null);
       setSending(false);
     }
   }
@@ -260,7 +282,7 @@ export function RemoteWorkspace() {
     terminals={terminals} selected={currentTerminal} project={project} title={mobileTitle || threads?.find(t => t.id === threadId)?.title || ''}
     threadId={threadId} conversation={conversation} sending={sending} draft={draft} setDraft={setDraft}
     activity={activity} messageList={messageList} followReplies={followReplies} error={error || launchError} failure={failure}
-    send={sendMessage} stop={stop} launch={launchChatGpt} launching={launching}
+    progress={progress} cancel={() => transfer.current?.abort()} send={sendMessage} stop={stop} launch={launchChatGpt} launching={launching}
     choose={(terminal, target, thread) => {
       setSelected(terminal.terminalId);
       setProjectTerminal(terminal.terminalId);
@@ -334,11 +356,12 @@ export function RemoteWorkspace() {
         </> : <p className={styles.muted}>选择项目以查看会话。</p>}
         {!inThread && error && <p className={styles.error} role="alert">{error}</p>}
       </section>
-      {inThread && <section className={styles.chat} aria-label="会话">
+      {inThread && project && <section className={styles.chat} aria-label="会话">
         <div className={styles.chatHeading}>
           <button className={styles.mobileBack} disabled={sending} onClick={() => selectThread(null)}><ArrowLeft size={18} />会话</button>
           <h2>{threads?.find(item => item.id === threadId)?.title ?? (threadId ? '会话详情' : '新建会话')}</h2>
           <p>{project?.name}</p>
+          <ProjectFiles key={project.id} terminal={currentTerminal} project={project}/>
         </div>
         <div className={styles.messages} ref={messageList} onScroll={event => {
           const list = event.currentTarget;
@@ -346,18 +369,24 @@ export function RemoteWorkspace() {
         }}>
           {!threadId && <p className={styles.empty}>想在这个项目里做什么？</p>}
           {threadId && !conversation && <p className={styles.muted}>{ready ? '正在读取消息…' : '电脑上的 Codex 尚未就绪。'}</p>}
-          {conversation?.messages.map(line => <div key={line.id} className={styles.message} data-role={line.role}>{line.text}</div>)}
+          {conversation?.messages.map(line => <div key={line.id} className={styles.message} data-role={line.role}>{line.text}<Attachments line={line} target={{terminal:currentTerminal,project}}/></div>)}
           {conversation?.running && <div className={styles.running} role="status"><Spinner label="正在运行" /></div>}
           {conversation?.status && <p className={styles.muted} role="status">{conversation.status}</p>}
         </div>
         <form className={styles.composer} onSubmit={event => {event.preventDefault(); void sendMessage();}}>
           {error && <p className={styles.error} role="alert">{error}</p>}
+          {currentTerminal.files && <div>
+            <input key={project.id+threadId+(file ? "selected":"empty")} aria-label="添加文件" type="file" disabled={sending} accept={formats}
+              onChange={event => setFile(event.target.files?.[0])}/>
+            {file && <button type="button" disabled={sending} onClick={() => setFile(undefined)}>{file.name} · 移除附件</button>}
+            {progress !== null && <button type="button" onClick={() => transfer.current?.abort()}>上传 {progress}% · 取消</button>}
+          </div>}
           <div className={styles.inputRow}>
             <textarea aria-label="消息" placeholder={ready ? '给 Codex 发送消息' : '等待电脑连接'} rows={2}
               value={draft} maxLength={16000} onChange={event => setDraft(event.target.value)} disabled={!ready || sending} />
             {conversation?.running
               ? <button type="button" aria-label="停止生成" onClick={() => void stop()} disabled={!ready || sending}><Square size={15} fill="currentColor" /></button>
-              : <button aria-label="发送消息" disabled={!ready || sending || !draft.trim()}><ArrowUp size={20} /></button>}
+              : <button aria-label="发送消息" disabled={!ready || sending || (!draft.trim() && !file)}><ArrowUp size={20} /></button>}
           </div>
         </form>
       </section>}

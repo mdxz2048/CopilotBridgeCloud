@@ -24,11 +24,17 @@ const project = z.object({id: z.uuid(), name: z.string().min(1).max(120)});
 const launchState = z.enum(['available', 'starting', 'failed']);
 const command = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('launch')}).strict(),
+  z.object({kind: z.literal('files'), projectId: z.uuid(), folder: z.string().max(1024)}),
+  z.object({kind: z.literal('download'), projectId: z.uuid(), path: z.string().max(1024),
+    offset: z.int().nonnegative(), stamp: z.number()}),
+  z.object({kind: z.literal('upload'), projectId: z.uuid(), uploadId: z.uuid(), name: z.string().max(160),
+    offset: z.int().nonnegative(), size: z.int().positive().max(104857600), data: z.base64().max(699052)}),
   z.object({kind: z.literal('models'), projectId: z.uuid()}),
   z.object({kind: z.literal('threads'), projectId: z.uuid()}),
   z.object({kind: z.literal('read'), projectId: z.uuid(), threadId}),
   z.object({kind: z.literal('send'), projectId: z.uuid(), threadId: threadId.optional(), text: z.string().trim().min(1).max(16000),
     model: z.string().min(1).max(160).optional(), effort: z.string().min(1).max(32).optional(),
+    attachment: z.string().max(512).optional(),
     image: z.string().max(480000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/).optional()}),
   z.object({kind: z.literal('stop'), projectId: z.uuid(), threadId}),
 ]);
@@ -41,7 +47,9 @@ type Job = {
   id: string; payload: z.infer<typeof command>; sessionId: string; deviceId: string;
   delivered: boolean; finish: (reply: Result) => void;
 };
-type Host = {composer: boolean; projects: z.infer<typeof project>[]; until: number; version: number; ready: boolean;
+const connectionStage = z.enum(['launcher_missing', 'waiting_runtime', 'starting', 'launch_failed',
+  'syncing', 'projects_failed', 'connected']);
+type Host = {files: boolean; stage?: z.infer<typeof connectionStage>; composer: boolean; projects: z.infer<typeof project>[]; until: number; version: number; ready: boolean;
   launch: z.infer<typeof launchState> | null};
 const commandWait = 12_000;
 
@@ -205,13 +213,19 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
     group.post('/desktop/poll', async req => {
       const {device} = await actor(req, true);
       const id = device!.id;
-      const {projects, online, ready, includeAccounts, launch, composer} = z.object({
+      const {projects, online, ready, includeAccounts, launch, composer, stage, files} = z.object({
+        stage: connectionStage.optional(), files: z.boolean().default(false),
         projects: z.array(project).max(50), online: z.boolean(), ready: z.boolean(), includeAccounts: z.boolean(),
         composer: z.boolean().default(false), launch: launchState.nullable().default(null),
       }).parse(req.body);
       const now = new Date();
       const version = device!.authVersion;
-      if (online) hosts.set(id, {composer, projects, version, ready, launch, until: now.getTime() + 16_000});
+      const previous = hosts.get(id);
+      if (online && stage && (!previous || previous.until <= now.getTime() || previous.version !== version
+        || previous.stage !== stage || previous.ready !== ready || previous.projects.length !== projects.length)) {
+        app.log.info({deviceId: id, stage, ready, projectCount: projects.length}, 'remote.desktop.status');
+      }
+      if (online) hosts.set(id, {stage, files, composer, projects, version, ready, launch, until: now.getTime() + 16_000});
       else hosts.delete(id);
       const allowed = new Set(projects.map(item => item.id));
       removeJobs(job => job.deviceId === id && (!online ||
@@ -252,7 +266,7 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
       const terminals = sessions.map(({session, device}) => {
         const host = hosts.get(device.id);
         const online = Boolean(host && host.until > Date.now() && host.version === device.authVersion);
-        return {composer: online && host!.composer, terminalId: session.id, device: device.deviceName, online, ready: online && host!.ready,
+        return {files: online && host!.files, composer: online && host!.composer, terminalId: session.id, device: device.deviceName, online, ready: online && host!.ready,
           launch: online && !host!.ready ? host!.launch : null, expiresAt: session.expiresAt,
           projects: online ? host!.projects : []};
       });
@@ -272,6 +286,9 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
       const host = hosts.get(device.id);
       if (!host || host.until <= Date.now() || host.version !== device.authVersion)
         throw new ApiError(409, 'REMOTE_OFFLINE', '电脑上的 Copilot Bridge 暂未连接。');
+      if (!host.files && (payload.kind === 'files' || payload.kind === 'upload' || payload.kind === 'download'
+        || (payload.kind === 'send' && payload.attachment)))
+        throw new ApiError(409, 'REMOTE_UPDATE_REQUIRED', '请将电脑上的 Bridge 更新至 0.3.50 或更高版本。');
       if (!host.composer && (payload.kind === 'models' ||
         (payload.kind === 'send' && (payload.model || payload.effort || payload.image))))
         throw new ApiError(409, 'REMOTE_UPDATE_REQUIRED', '请更新电脑上的 Bridge 后再使用此功能。');
