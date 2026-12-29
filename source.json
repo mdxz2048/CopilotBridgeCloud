@@ -10,8 +10,16 @@
       "developerName": "Copilot Bridge",
       "localizedDescription": "从 iPhone 连接已授权的电脑，继续 Codex 会话并收发项目文件。",
       "iconURL": "https://raw.githubusercontent.com/mdxz2048/CopilotBridgeCloud/ios-releases/icon.png",
-      "tintColor": "#1D9876",
+      "tintColor": "#0066CC",
       "versions": [
+        {
+          "version": "0.1.2",
+          "date": "2026-12-29T22:20:07+00:00",
+          "localizedDescription": "采用 Windows 版蓝色圆环图标，更新深浅配色。修复相册入口，新增照片缩略图，支持任意文件扩展名（需 Windows Bridge 0.3.52）。",
+          "downloadURL": "https://raw.githubusercontent.com/mdxz2048/CopilotBridgeCloud/ios-releases/Bridge-0.1.2.ipa",
+          "size": 442676,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.1.1",
           "date": "2026-12-29T15:09:46+00:00",
