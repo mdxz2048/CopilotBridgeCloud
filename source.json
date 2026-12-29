@@ -13,6 +13,14 @@
       "tintColor": "#1D9876",
       "versions": [
         {
+          "version": "0.1.1",
+          "date": "2026-12-29T15:09:46+00:00",
+          "localizedDescription": "更新源迁移到 app.mddxz.top。通过树莓派上的应用站点安装与更新 Bridge。",
+          "downloadURL": "https://raw.githubusercontent.com/mdxz2048/CopilotBridgeCloud/ios-releases/Bridge-0.1.1.ipa",
+          "size": 364374,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.0",
           "date": "2026-12-29T15:01:47+00:00",
           "localizedDescription": "首个 iOS 试用版。支持扫码配对、终端和项目切换、会话、模型与思考深度、附件传输和 SideStore 更新。",
