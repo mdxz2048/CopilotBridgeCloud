@@ -1,0 +1,33 @@
+{
+  "name": "Copilot Bridge",
+  "identifier": "com.copilotbridge.ios.source",
+  "sourceURL": "https://raw.githubusercontent.com/mdxz2048/CopilotBridgeCloud/ios-releases/source.json",
+  "iconURL": "https://raw.githubusercontent.com/mdxz2048/CopilotBridgeCloud/ios-releases/icon.png",
+  "apps": [
+    {
+      "name": "Copilot Bridge",
+      "bundleIdentifier": "com.copilotbridge.remote",
+      "developerName": "Copilot Bridge",
+      "localizedDescription": "从 iPhone 连接已授权的电脑，继续 Codex 会话并收发项目文件。",
+      "iconURL": "https://raw.githubusercontent.com/mdxz2048/CopilotBridgeCloud/ios-releases/icon.png",
+      "tintColor": "#1D9876",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "date": "2026-12-29T15:01:47+00:00",
+          "localizedDescription": "首个 iOS 试用版。支持扫码配对、终端和项目切换、会话、模型与思考深度、附件传输和 SideStore 更新。",
+          "downloadURL": "https://raw.githubusercontent.com/mdxz2048/CopilotBridgeCloud/ios-releases/Bridge-0.1.0.ipa",
+          "size": 364428,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "扫描电脑上 Copilot Bridge 的配对二维码或拍照添加附件。"
+        }
+      }
+    }
+  ],
+  "news": []
+}
