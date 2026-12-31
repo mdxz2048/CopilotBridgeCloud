@@ -380,3 +380,37 @@ export const costReservations = pgTable('cost_reservations', {
   createdAt: created(),
   updatedAt: timestamp('updated_at',{withTimezone:true}).notNull().defaultNow(),
 }, t=>[index('cost_reservations_queue').on(t.state,t.createdAt),index('cost_reservations_user').on(t.userId,t.state)]);
+
+export const iosApplications = pgTable('ios_applications', {
+  id: id(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  deviceHash: text('device_hash').notNull(),
+  encryptedUdid: jsonb('encrypted_udid').$type<{ciphertext: string; iv: string; tag: string}>().notNull(),
+  team: text('team'),
+  revoked: boolean('revoked').notNull().default(false),
+  createdAt: created(),
+}, t => [uniqueIndex('ios_applicant_device').on(t.userId, t.deviceHash)]);
+
+export const iosArtifacts = pgTable('ios_artifacts', {
+  id: id(),
+  team: text('team').notNull(),
+  bundle: text('bundle').notNull(),
+  version: text('version').notNull(),
+  build: integer('build').notNull(),
+  deviceHashes: text('device_hashes').array().notNull(),
+  expiresAt: timestamp('expires_at', {withTimezone: true}).notNull(),
+  sha256: text('sha256').notNull().unique(),
+  ipa: text('ipa').notNull(),
+  createdAt: created(),
+});
+
+export const iosEvents = pgTable('ios_events', {
+  id: id(), trace: uuid('trace').notNull(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  desktopId: uuid('desktop_id'),
+  application: uuid('application'),
+  at: timestamp('at', {withTimezone:true}).notNull(),
+  operation: text('operation').notNull(), step: text('step').notNull(),
+  result: text('result').notNull(), detail: text('detail').notNull(),
+  version: text('version').notNull(), createdAt: created(),
+}, t => [index('ios_events_received').on(t.createdAt), index('ios_events_trace').on(t.userId, t.trace)]);

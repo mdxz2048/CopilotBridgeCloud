@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bridge · iOS 内测流程预演</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5fa;color:#152238;font:15px/1.65 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:32px 24px}
+header,nav,.row,.switch{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+b{font-weight:650}
+button,select{font:inherit;border:none;border-radius:10px;padding:9px 15px;cursor:pointer;background:#e7ecf4;color:inherit}
+button:hover{filter:brightness(.95)}
+.switch{background:#e4e9f2;padding:4px;border-radius:14px;gap:0}
+.switch button{background:transparent}
+.switch .active{background:white;box-shadow:0 1px 5px #172d5515}
+nav{margin:24px 0;gap:6px}
+nav button{background:transparent;color:#465772}
+nav .active{background:#162943;color:white}
+section{display:grid;grid-template-columns:1.04fr 1fr;gap:42px;align-items:center}
+.stage{padding:32px 18px;background:linear-gradient(145deg,#d8e7ff,#c4d5f5);border-radius:24px}
+.screen{background:#fff;border-radius:26px;max-width:365px;min-height:440px;margin:auto;padding:24px;box-shadow:0 16px 40px #203d701c;display:flex;flex-direction:column}
+small,.muted{color:#55677e;font-size:13px}
+h1,h2,p{margin:0 0 14px}
+h1{font-size:29px}
+h2{font-size:24px;line-height:1.35}
+.logo{width:60px;border-radius:14px;margin:26px 0 14px}
+.qr{width:145px;align-self:center}
+#action{background:#0862d9;color:white;width:100%;margin-top:auto;padding:13px}
+#note{margin:12px 0 0;text-align:center}
+article{padding:8px}
+label{display:block;color:#175abc;font-weight:600;margin:18px 0 4px;font-size:13px}
+aside{padding:14px 18px;background:white;border:1px solid #dee5ef;border-radius:14px}
+summary{cursor:pointer;color:#175abc}
+footer{margin-top:22px}
+a{color:#175abc}
+@media(max-width:740px){section{grid-template-columns:1fr;gap:10px}main{padding:16px}nav{margin:14px 0}button{padding:7px 10px}.stage{padding:16px 10px}.screen{min-height:390px}}
+</style>
+<main>
+<header><b>Copilot Bridge　/　iOS 内测预演</b>
+<div class="switch"><button id="free">首次安装</button><button id="paid">更新</button></div></header>
+<nav></nav>
+<section>
+<div class="stage">
+<div class="screen" aria-live="polite">
+<div class="row"><b>Bridge</b><small id="surface"></small></div>
+<img class="logo" alt="Bridge" src="data:image/png;base64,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">
+<h2 id="title"></h2><p id="copy"></p>
+<button id="action"></button><small id="note"></small>
+</div></div>
+<article>
+<div class="row"><small id="counter"></small><button id="back">上一步</button></div>
+<h1 id="phase"></h1>
+<label>用户实际操作</label><p id="human"></p>
+<label>工具与数据流</label><p id="tools"></p>
+<aside><b>进入下一步的条件</b><div id="gate"></div></aside>
+<details open><summary style="margin-top:18px">遇到问题时</summary><p id="error"></p></details>
+</article>
+</section>
+<footer class="muted">Windows Bridge · 交互预演。设备、配对码和版本为演示数据。预演假设有可用的设备签名服务，点击仅切换界面。</footer>
+</main>
+<script>
+const get = id => document.getElementById(id)
+let updating = false
+let index = 0
+function steps() {
+  const install = ['安装','Windows · Bridge',updating?'正在更新 Bridge':'正在安装 Bridge',updating?'请保持 Wi-Fi 连接。':'请保持 USB 连接。','模拟安装完成','已验证安装包',
+    '等待完成，有系统提示时在手机确认。',
+    updating?'roamrunctl 通过本机已保存的别名安装。':'go-ios 按 USB 设备 UDID 安装。',
+    '安装命令返回成功后显示安装完成，等待手机上线确认运行版本。','连接中断先核对设备和已装版本。签名拒绝时重新检查授权和描述文件。']
+  const done = ['确认','Windows · 我的 iPhone','Bridge 已连接','小林的 iPhone · 上次安装 0.1.4 (5)','重新预演','本机已保存配对',
+    updating?'更新后打开 App 核对版本。':'打开 Bridge，沿用电脑配对码和项目授权流程。系统设备配对与项目访问独立。',
+    'Windows 保存上次安装的版本和签名有效期。配对私钥保存在 Windows 当前用户目录。提供移除设备和手机撤销配对指引。',
+    '首版显示安装命令结果，手机实际运行版本待人工核对。','手机未打开时显示「已安装，等待首次连接」。']
+  const verify = ['验包','Windows · Bridge','正在检查安装包','核对设备、版本、签名有效期与文件完整性。','模拟校验通过','目标设备 · 小林的 iPhone',
+    '无需手动下载文件。',
+    'Cloud 经登录鉴权返回目标安装包和摘要。Windows 核对 SHA-256、应用标识、团队、设备授权和有效期，签名由 Mac 验证，最终由 iOS 校验。',
+    '签名产物覆盖所选 UDID，更新时满足同一应用覆盖安装条件。','未签名、设备不匹配或已过期时阻止安装，提示管理员重新签发。']
+  if (updating) return [
+    ['检测','Windows · 我的 iPhone','发现新版本 0.1.4','当前 0.1.3 · 检测到已配对设备。','立即更新','可选开启「连接后自动更新」',
+    '默认点击更新。主动开启自动更新后可在设备可达时尝试安装。',
+    '查询当前账号和设备有权使用的最新构建，区分版本更新与同版本重新签名。',
+    '已有有效授权和可用版本。','未发布可用签名时保留旧版，提示等待。'],
+    ['重连','Windows · Bridge','正在连接 iPhone','已保存配对 · 无需再次输入配对码。','模拟设备可达','离线时等待下次连接',
+    '保持手机连接 Wi-Fi，重启后至少解锁一次。',
+    'roamrunctl devices 枚举本地记录，再实际连接验证可达性。按用户设置决定是否自动继续。',
+    '目标设备在线，配对有效。','离线则排队。配对被撤销才重新进入配对向导。'],verify,install,done]
+  return [
+    ['连接','Windows · 远程连接','用 USB 连接 iPhone','解锁 iPhone 并点击「信任」。申请将提交 UDID，获得授权后自动安装。','申请并安装','iOS 17 起 · Windows x64',
+    '首次准备 Apple Devices，使用数据线连接一台手机。','Windows Bridge 调用 go-ios 读取 USB 设备、UDID、型号与系统版本。','已确认信任，识别到一部 iPhone。','无法识别时检查驱动、数据线和信任状态。'],
+    ['申请','Windows · iOS 内测','等待审批和签名','保持数据线连接，30 分钟内就绪将自动安装。','模拟审批通过','超时后可点 USB 安装',
+    '等待管理员审核。','Cloud 以账号和设备去重，管理员为设备指定一个固定签名团队。','团队已分配且设备未被撤销。','撤销后停止下发。'],
+    ['签名','管理员 · Mac','准备设备签名包','从 Xcode 已有描述文件生成各团队的 IPA。','模拟签名完成','每个设备须有有效签名资格',
+    '管理员在 Xcode 准备有效描述文件和证书。','beta.py 使用钥匙串签名，校验后发布到 Cloud。','匹配实际覆盖设备、团队和有效期。','未包含这台设备时等待有效的签名包。'],verify,install,
+    ['配对','Windows · iOS 内测','设置无线更新','两端连接同一 Wi-Fi 和 Tailscale。在手机开发者模式下选择本机，输入配对码。','模拟确认配对','iOS 27 起 · 示例码 482913',
+    '选择手机对应的节点，输入配对码后可开启自动更新。','roamrunctl pair control 在本机保存配对。','电脑验证连接成功。','不支持时继续使用 USB 更新。'],done]
+}
+function render() {
+  const list = steps()
+  const fields = ['phase','surface','title','copy','action','note','human','tools','gate','error']
+  fields.forEach((id,i) => get(id).textContent = list[index][i])
+  get('counter').textContent = '流程预演　' + (index + 1) + ' / ' + list.length
+  get('free').classList.toggle('active', !updating)
+  get('paid').classList.toggle('active', updating)
+  get('back').disabled = index === 0
+
+  document.querySelector('nav').replaceChildren(...list.map(([name],i) => {
+    const button = document.createElement('button')
+    button.textContent = name
+    button.classList.toggle('active', index === i)
+    button.onclick = () => { index = i; render() }
+    return button
+  }))
+}
+get('free').onclick = () => { updating = false; index = 0; render() }
+get('paid').onclick = () => { updating = true; index = 0; render() }
+get('action').onclick = () => { index = (index+1) % steps().length; render() }
+get('back').onclick = () => { index--; render() }
+render()
+</script>
+</html>

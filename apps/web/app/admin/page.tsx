@@ -1,4 +1,5 @@
 'use client';
+import { IosAdmin } from '../../components/ios-admin';
 import {AdminUsers} from '../../components/admin-users';
 import {AdminFeedback} from '../../components/admin-feedback';
 import {AdminPurchases} from '../../components/admin-purchases';
@@ -28,6 +29,7 @@ const items: NavItem[] = [
 
   {id:'engagement',label:'活动与通知',icon:'BadgeCheck'},
   {id:'feedback',label:'用户反馈',icon:'ScrollText'},
+  {id:'ios-beta',label:'iOS 内测',icon:'HardDrive'},
   {id:'failures',label:'失败反馈',icon:'Activity'},
   {id:'audit',label:'操作记录',icon:'ScrollText'},
 ];
@@ -81,7 +83,7 @@ export default function AdminPage() {
       if (version !== loadVersion.current) return false;
       if (me.user.role !== 'ADMIN') { router.replace('/dashboard'); return false; }
       setEmail(me.user.email);
-      if (active === 'models' || active === 'audit' || active === 'engagement' || active.startsWith('v2-') || active === 'website-settings' || active === 'money-plans' || active === 'failures' || active === 'feedback' || active === 'purchases') return true;
+      if (active === 'ios-beta' || active === 'models' || active === 'audit' || active === 'engagement' || active.startsWith('v2-') || active === 'website-settings' || active === 'money-plans' || active === 'failures' || active === 'feedback' || active === 'purchases') return true;
       if (active === 'dashboard') {
         const result = await api<Record<string, number>>('/api/v1/admin/dashboard');
         if (version !== loadVersion.current) return false;
@@ -157,6 +159,7 @@ export default function AdminPage() {
     {!loading && active === 'audit' && <AdminActivity/>}
     {!loading && active === 'engagement' && <><EngagementManager/><V2AdminPanel section="v2-referrals"/></>}
     {!loading && active === 'website-settings' && <WebsiteSettings/>}
+    {!loading && !error && active === 'ios-beta' && <IosAdmin/>}
     {!loading && active.startsWith('v2-') && <V2AdminPanel section={active as 'v2-wallets' | 'v2-rates' | 'v2-referrals' | 'v2-costs'}/>}
     {!loading && active === 'dashboard' && <AdminInsights totals={dashboard}/>}
     {!loading && active === 'system' && <>
