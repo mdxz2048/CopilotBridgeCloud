@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { integrationMockAllowed, internalTestAllowed, modelAllowed, subscriptionActive, usageState } from './logic.js';
 import { currentBillingMode } from './billing-mode.js';
 import { hashRefresh, readAccess } from './security.js';
-import { claimDeviceProof, verifyDeviceProof } from './device-proof.js';
+import { beginDeviceProofUpload, claimDeviceProof, finishDeviceProofUpload, verifyDeviceProof } from './device-proof.js';
 import { ApiError } from './errors.js';
 import { moneyPolicy } from './money-policy.js';
 import { walletSummary } from './wallet.js';
@@ -17,7 +17,7 @@ import { latestClientRelease, requireCurrentClient } from './latest-release.js';
 export { ApiError };
 export type Actor = { user: typeof users.$inferSelect; device?: typeof devices.$inferSelect; web: boolean };
 
-export async function actor(req: FastifyRequest, desktop = false): Promise<Actor> {
+async function resolveActor(req: FastifyRequest, desktop: boolean) {
   const bearer = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
   let userId: string;
   let jwtDevice: string | undefined;
@@ -43,13 +43,32 @@ export async function actor(req: FastifyRequest, desktop = false): Promise<Actor
     if (found.status !== 'ACTIVE' || (jwtDeviceVersion ?? 0) !== found.authVersion) throw new ApiError(403, 'DEVICE_REVOKED');
     device = found;
   }
+  return { user, device, bearer };
+}
+
+function requireDesktopDevice(req: FastifyRequest, device: Actor['device']): asserts device is NonNullable<Actor['device']> {
+  if (!device || device.deviceId !== req.headers['x-device-id']) throw new ApiError(403, 'DEVICE_NOT_REGISTERED');
+}
+
+export async function authenticateResponseUpload(req: FastifyRequest) {
+  // Requests without a bearer still pass through Fastify's existing body-size check.
+  if (!req.headers.authorization?.match(/^Bearer (.+)$/i)) return;
+  const { bearer, device } = await resolveActor(req, true);
+  if (!device || !bearer) throw new ApiError(401, 'DEVICE_PROOF_INVALID');
+  requireDesktopDevice(req, device);
+  await beginDeviceProofUpload(req, device, device.publicKeyJwk, bearer);
+}
+
+export async function actor(req: FastifyRequest, desktop = false): Promise<Actor> {
+  const { user, device, bearer } = await resolveActor(req, desktop);
   if (bearer) {
     if (!device) throw new ApiError(401, 'DEVICE_PROOF_INVALID');
-    await claimDeviceProof(device.id, await verifyDeviceProof(req, device.publicKeyJwk, bearer));
+    if (!finishDeviceProofUpload(req, device)) {
+      await claimDeviceProof(device.id, await verifyDeviceProof(req, device.publicKeyJwk, bearer));
+    }
   }
   if (desktop) {
-    const deviceUuid = req.headers['x-device-id'];
-    if (!device || typeof deviceUuid !== 'string' || device.deviceId !== deviceUuid) throw new ApiError(403, 'DEVICE_NOT_REGISTERED');
+    requireDesktopDevice(req, device);
     requireCurrentClient(device.appVersion,(await latestClientRelease())?.version);
   }
   // Signed account polling serves as a heartbeat, with at most one write/minute.

@@ -5,7 +5,7 @@ import { and, eq, gte, lt, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ResponseRequestSchema } from '@bridge/contract';
-import { actor, allowedModels, ApiError, currentSubscription, requireEntitlement, subscriptionError } from './core.js';
+import { actor, authenticateResponseUpload, allowedModels, ApiError, currentSubscription, requireEntitlement, subscriptionError } from './core.js';
 import { usageCredit } from './logic.js';
 import { providerFor, isBailianProvider, isDeepSeekProvider, type CanonicalRequest, type CanonicalResult } from './provider.js';
 import { activeRateVersion, hasObservedUpstreamTextDelta, interruptedStreamUsageUnavailable, preflightPoints, settleAiRequest } from './metering.js';
@@ -56,7 +56,7 @@ export async function registerGateway(app: FastifyInstance) {
         ...catalogPresentation(candidates) };
     }) };
   });
-  app.post('/v1/responses',{bodyLimit:128*1024*1024}, async (req, reply) => {
+  app.post('/v1/responses',{bodyLimit:128*1024*1024,onRequest:authenticateResponseUpload}, async (req, reply) => {
     const a = await actor(req, true);
     requestMilestone(req,'authDone');
     beginFlight(req,a.user.id,a.device?.id);
