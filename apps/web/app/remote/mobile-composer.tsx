@@ -43,6 +43,7 @@ export function Composer(p: Props) {
   const {terminal,project,sending,running,draft} = p;
   const [popup, setPopup] = useState<'' | 'add' | 'models' | 'effort'>('');
   const [models, setModels] = useState<Model[] | null>(null);
+  const [modelRev, setModelRev] = useState(0);
   const [chosen, setChosen] = useState<Model>();
   const [effort, setEffort] = useState('');
   const [attachment,setAttachment] = useState<File>();
@@ -90,7 +91,16 @@ export function Composer(p: Props) {
       .then(({data}) => {if (!controller.signal.aborted) setModels(Array.isArray(data) ? data : []);})
       .catch(() => {if (!controller.signal.aborted) setModels([]);});
     return () => controller.abort();
-  },[terminal.composer, terminal.ready, terminal.terminalId, project.id]);
+  },[terminal.composer, terminal.ready, terminal.terminalId, project.id, modelRev]);
+
+  function openPopup(next: 'add' | 'models' | 'effort') {
+    if (next === 'models' && (!models || models.length === 0)) {
+      setModels(null);
+      setModelRev(v => v + 1);
+    }
+    setPopup(next);
+    editor.current?.blur();
+  }
   useEffect(() => {
     const input = editor.current;
     if (input) {input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px';}
@@ -138,14 +148,14 @@ export function Composer(p: Props) {
           </>}
           {terminal.files && <button type="button" onClick={() => pick(picker.current)}><Paperclip/>文件、音频或视频</button>}
           <button type="button" onClick={() => pick(file.current)}><Paperclip/>插入文本文件</button>
-          {terminal.composer && <button type="button" onClick={() => setPopup('models')}><SlidersHorizontal/>模型与推理强度</button>}
+          {terminal.composer && <button type="button" onClick={() => openPopup('models')}><SlidersHorizontal/>模型与推理强度</button>}
         </> : popup === 'models' ? <>
           <button type="button" onClick={() => {setChosen(undefined);setEffort('');setPopup('');}}>跟随电脑{!chosen && <Check/>}</button>
           {!models?.length && <small>{models ? '暂无可切换模型' : '正在读取模型…'}</small>}
           {models?.map(item => <button type="button" key={item.model} onClick={() => {
             setChosen(item); setEffort(item.efforts.includes(item.defaultEffort) ? item.defaultEffort : item.efforts[0] ?? '');
             setPopup(item.efforts.length ? 'effort' : '');
-          }}>{item.name || item.model}{item.efforts.length > 0 && <ChevronRight/>}</button>)}
+          }}>{item.name || item.model}{chosen?.model === item.model && !item.efforts.length && <Check/>}{item.efforts.length > 0 && <ChevronRight/>}</button>)}
         </> : chosen && <>
           <button type="button" onClick={() => setPopup('models')}>{chosen.name || chosen.model} <span>{labels[effort] ?? effort}</span><ChevronRight/></button>
           <div className={s.slider}>
@@ -170,9 +180,12 @@ export function Composer(p: Props) {
       <textarea ref={editor} aria-label="消息" rows={1} placeholder={listening ? '正在听…' : expanded ? '在 ' + terminal.device + ' 上工作' : '向 Codex 提问'}
         value={draft} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         maxLength={16000} onChange={e => p.setDraft(e.target.value)} disabled={disabled}/>
-      <button type="button" aria-label="添加" disabled={disabled} onPointerDown={e => e.preventDefault()} onClick={() => setPopup('add')}><Plus/></button>
+      <button type="button" aria-label="添加" disabled={disabled}
+        onPointerDown={e => {if (disabled) return; e.preventDefault(); openPopup('add');}}
+        onClick={() => {if (!popup) openPopup('add');}}><Plus/></button>
       {expanded && <button type="button" className={s.model} disabled={!terminal.composer || disabled}
-        onPointerDown={e => e.preventDefault()} onClick={() => setPopup(effort ? 'effort' : 'models')}>
+        onPointerDown={e => {if (!terminal.composer || disabled) return; e.preventDefault(); openPopup(effort ? 'effort' : 'models');}}
+        onClick={() => {if (!popup) openPopup(effort ? 'effort' : 'models');}}>
         <b>{chosen?.name || chosen?.model || '跟随电脑'}</b>{effort && <span>{labels[effort] ?? effort}</span>}{terminal.composer && <ChevronRight size={14}/>}</button>}
       {running ? <button type="button" className={s.send} aria-label="停止生成" disabled={sending} onClick={p.stop}><Square size={15} fill="currentColor"/></button>
         : Recognition && !attachment && (!draft || listening) ? <button type="button" className={s.mic} aria-label={listening ? '结束听写' : '语音输入'}

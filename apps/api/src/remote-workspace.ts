@@ -54,6 +54,7 @@ const desktopNotification = z.object({
   id: z.string().min(1).max(120),
   projectName: z.string().min(1).max(120),
   title: z.string().min(1).max(160),
+  preview: z.string().max(240).optional(),
   status: z.enum(['completed', 'failed', 'approval']).default('completed'),
 });
 const pushSubscribeSchema = z.object({
@@ -135,10 +136,10 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
     const uniqueSubs = [...new Map(subs.map(sub => [sub.endpoint, sub])).values()];
     if (!uniqueSubs.length) return;
     await Promise.allSettled(fresh.flatMap(item => {
-      const prefix = item.status === 'failed' ? '任务执行失败' : item.status === 'approval' ? '等待电脑审批' : '任务已完成';
+      const suffix = item.status === 'failed' ? '（失败）' : item.status === 'approval' ? '（需电脑审批）' : '';
       const payload = {
-        title: `${prefix} · ${deviceName}`,
-        body: `${item.projectName} · ${item.title}`,
+        title: `${deviceName} · ${item.title}${suffix}`,
+        body: item.preview?.trim() || `${item.projectName} · 已回复`,
         tag: `bridge-${deviceId.slice(0, 8)}-${item.id}`,
         url: '/remote',
       };
