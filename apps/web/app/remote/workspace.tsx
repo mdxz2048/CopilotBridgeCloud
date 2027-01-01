@@ -7,7 +7,7 @@ import {loadActivity, recordActivity, saveActivity, type Activity} from './activ
 import {request, RemoteError} from './request';
 import {MobileWorkspace, type Extras} from './mobile';
 import {Attachments, ProjectFiles, formats, upload} from './files';
-import {InstallGuideModal, PairScannerModal, useRemotePush, useRemotePwa} from './pwa';
+import {InstallGuideModal, PairScannerModal, PushPromptModal, useRemotePush, useRemotePwa} from './pwa';
 import styles from './workspace.module.css';
 
 export type Project = {id: string; name: string};
@@ -307,6 +307,7 @@ export function RemoteWorkspace() {
   const overlays = <>
     {scannerOpen && <PairScannerModal onCode={code => void claimCode(code)} onClose={() => setScannerOpen(false)} />}
     {guideOpen && <InstallGuideModal pwa={pwa} onClose={() => setGuideOpen(false)} />}
+    {!scannerOpen && !guideOpen && <PushPromptModal push={push} />}
   </>;
 
   if (mobile && currentTerminal && gate !== 'waiting') return <>

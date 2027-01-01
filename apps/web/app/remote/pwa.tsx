@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Download, Share, Smartphone, X } from 'lucide-react';
+import { Bell, Camera, Download, Share, Smartphone, X } from 'lucide-react';
 import jsQR from 'jsqr';
 import { request } from './request';
 import p from './pwa.module.css';
@@ -12,6 +12,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const DISMISS_KEY = 'bridge.remote.pwa.dismissed';
+const PUSH_PROMPT_KEY = 'bridge.remote.push.prompted';
 const PAIR_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
 
 function urlBase64ToUint8Array(base64Url: string) {
@@ -183,8 +184,10 @@ export type RemotePushState = {
   available: boolean;
   needsHomeScreen: boolean;
   subscribed: boolean;
+  promptVisible: boolean;
   busy: boolean;
   message: string;
+  dismissPrompt: () => void;
   toggle: () => Promise<'need-install' | 'ok'>;
   sendTest: () => Promise<void>;
 };
@@ -201,6 +204,8 @@ export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSigna
   const [serverEnabled, setServerEnabled] = useState(false);
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [subscribed, setSubscribed] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [prompted, setPrompted] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -210,6 +215,21 @@ export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSigna
     'PushManager' in window &&
     'Notification' in window;
   const needsHomeScreen = pwa.ios && !pwa.standalone;
+
+  useEffect(() => {
+    try {
+      setPrompted(localStorage.getItem(PUSH_PROMPT_KEY) === '1');
+    } catch {
+      setPrompted(false);
+    }
+  }, []);
+
+  const dismissPrompt = useCallback(() => {
+    setPrompted(true);
+    try {
+      localStorage.setItem(PUSH_PROMPT_KEY, '1');
+    } catch {}
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -222,6 +242,7 @@ export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSigna
         setPublicKey(cfg.publicKey);
         if (!cfg.enabled || !browserSupported) {
           setSubscribed(false);
+          setChecked(true);
           return;
         }
         const reg = await navigator.serviceWorker.getRegistration('/remote');
@@ -234,6 +255,7 @@ export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSigna
         } else {
           setSubscribed(false);
         }
+        if (!cancelled) setChecked(true);
       } catch {}
     }
     void sync();
@@ -286,6 +308,7 @@ export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSigna
       const payload = await serializeSubscription(sub);
       await request('/push/subscribe', payload);
       setSubscribed(true);
+      dismissPrompt();
       setMessage('已开启任务完成通知，后台与锁屏时也会提醒。');
       return 'ok';
     } catch (err) {
@@ -294,7 +317,7 @@ export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSigna
     } finally {
       setBusy(false);
     }
-  }, [needsHomeScreen, serverEnabled, publicKey, browserSupported, subscribed]);
+  }, [needsHomeScreen, serverEnabled, publicKey, browserSupported, subscribed, dismissPrompt]);
 
   const sendTest = useCallback(async () => {
     setBusy(true);
@@ -309,15 +332,81 @@ export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSigna
     }
   }, []);
 
+  const canAskInPwa =
+    active &&
+    checked &&
+    pwa.standalone &&
+    serverEnabled &&
+    browserSupported &&
+    !subscribed &&
+    !prompted &&
+    typeof Notification !== 'undefined' &&
+    Notification.permission !== 'denied';
+
   return {
     available: serverEnabled && (browserSupported || needsHomeScreen),
     needsHomeScreen,
     subscribed,
+    promptVisible: canAskInPwa,
     busy,
     message,
+    dismissPrompt,
     toggle,
     sendTest,
   };
+}
+
+export function PushPromptModal({ push }: { push: RemotePushState }) {
+  if (!push.promptVisible) return null;
+  return (
+    <div className={p.backdrop} onClick={push.dismissPrompt}>
+      <section
+        className={p.dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-label="开启任务完成通知"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className={p.head}>
+          <strong>
+            <Bell size={17} style={{ display: 'inline', verticalAlign: '-3px', marginRight: 6 }} />
+            开启任务完成通知？
+          </strong>
+          <button type="button" className={p.close} aria-label="关闭" onClick={push.dismissPrompt}>
+            <X size={18} />
+          </button>
+        </div>
+        <p className={p.hint}>
+          开启后，把 Bridge 切到后台或锁屏时，电脑上的 Codex 任务完成后会直接推送通知并显示桌面红点，随时可在右上角「···」里关闭。
+        </p>
+        {push.message && (
+          <p className={p.error} role="alert">
+            {push.message}
+          </p>
+        )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button
+            type="button"
+            className={`${p.primary} ${p.full}`}
+            disabled={push.busy}
+            onClick={() => void push.toggle()}
+          >
+            <Bell size={16} />
+            {push.busy ? '正在开启…' : '开启通知'}
+          </button>
+          <button
+            type="button"
+            className={`${p.close} ${p.full}`}
+            style={{ width: '100%', height: 42, borderRadius: 12, fontSize: 14 }}
+            disabled={push.busy}
+            onClick={push.dismissPrompt}
+          >
+            暂不开启
+          </button>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 export function InstallBanner({
