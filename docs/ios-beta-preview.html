@@ -58,43 +58,43 @@ a{color:#175abc}
 <details open><summary style="margin-top:18px">遇到问题时</summary><p id="error"></p></details>
 </article>
 </section>
-<footer class="muted">Windows Bridge · 交互预演。设备、配对码和版本为演示数据。预演假设有可用的设备签名服务，点击仅切换界面。</footer>
+<footer class="muted">Windows Bridge · 交互预演。设备和版本为演示数据。预演假设有可用的设备签名服务，点击仅切换界面。</footer>
 </main>
 <script>
 const get = id => document.getElementById(id)
 let updating = false
 let index = 0
 function steps() {
-  const install = ['安装','Windows · Bridge',updating?'正在更新 Bridge':'正在安装 Bridge',updating?'请保持 Wi-Fi 连接。':'请保持 USB 连接。','模拟安装完成','已验证安装包',
+  const install = ['安装','Windows · Bridge',updating?'正在更新 Bridge':'正在安装 Bridge',updating?'请保持当前 USB 或 Wi-Fi 连接。':'请保持 USB 连接。','模拟安装完成','已验证安装包',
     '等待完成，有系统提示时在手机确认。',
-    updating?'roamrunctl 通过本机已保存的别名安装。':'go-ios 按 USB 设备 UDID 安装。',
+    updating?'go-ios 按目标 UDID 安装。插线时使用 USB，拔线时尝试同一 Wi-Fi。':'go-ios 按 USB 设备 UDID 安装。',
     '安装命令返回成功后显示安装完成，等待手机上线确认运行版本。','连接中断先核对设备和已装版本。签名拒绝时重新检查授权和描述文件。']
   const done = ['确认','Windows · 我的 iPhone','Bridge 已连接','小林的 iPhone · 上次安装 0.1.4 (5)','重新预演','本机已保存配对',
     updating?'更新后打开 App 核对版本。':'打开 Bridge，沿用电脑配对码和项目授权流程。系统设备配对与项目访问独立。',
-    'Windows 保存上次安装的版本和签名有效期。配对私钥保存在 Windows 当前用户目录。提供移除设备和手机撤销配对指引。',
+    'Windows 保存上次安装的版本和签名有效期。设备信任关系由 Apple 设备服务管理。',
     '首版显示安装命令结果，手机实际运行版本待人工核对。','手机未打开时显示「已安装，等待首次连接」。']
   const verify = ['验包','Windows · Bridge','正在检查安装包','核对设备、版本、签名有效期与文件完整性。','模拟校验通过','目标设备 · 小林的 iPhone',
     '无需手动下载文件。',
     'Cloud 经登录鉴权返回目标安装包和摘要。Windows 核对 SHA-256、应用标识、团队、设备授权和有效期，签名由 Mac 验证，最终由 iOS 校验。',
     '签名产物覆盖所选 UDID，更新时满足同一应用覆盖安装条件。','未签名、设备不匹配或已过期时阻止安装，提示管理员重新签发。']
   if (updating) return [
-    ['检测','Windows · 我的 iPhone','发现新版本 0.1.4','当前 0.1.3 · 检测到已配对设备。','立即更新','可选开启「连接后自动更新」',
+    ['检测','Windows · 我的 iPhone','发现新版本 0.1.4','当前 0.1.3 · 检测到已配对设备。','立即更新','可选开启「自动更新及续签」',
     '默认点击更新。主动开启自动更新后可在设备可达时尝试安装。',
     '查询当前账号和设备有权使用的最新构建，区分版本更新与同版本重新签名。',
     '已有有效授权和可用版本。','未发布可用签名时保留旧版，提示等待。'],
     ['重连','Windows · Bridge','正在连接 iPhone','已保存配对 · 无需再次输入配对码。','模拟设备可达','离线时等待下次连接',
     '保持手机连接 Wi-Fi，重启后至少解锁一次。',
-    'roamrunctl devices 枚举本地记录，再实际连接验证可达性。按用户设置决定是否自动继续。',
-    '目标设备在线，配对有效。','离线则排队。配对被撤销才重新进入配对向导。'],verify,install,done]
+    'go-ios 检测目标 UDID 的连接类型，并在无线连接时核实可读取应用列表。',
+    '目标设备在线，配对有效。','无线连接或安装失败时，插线后点同一个更新按钮。'],verify,install,done]
   return [
-    ['连接','Windows · 远程连接','用 USB 连接 iPhone','解锁 iPhone 并点击「信任」。申请将提交 UDID，获得授权后自动安装。','申请并安装','iOS 17 起 · Windows x64',
+    ['连接','Windows · 远程连接','用 USB 连接 iPhone','解锁 iPhone 并点击「信任」。申请将提交 UDID，获得授权后自动安装。','申请安装','iOS 17 起 · Windows x64',
     '首次准备 Apple Devices，使用数据线连接一台手机。','Windows Bridge 调用 go-ios 读取 USB 设备、UDID、型号与系统版本。','已确认信任，识别到一部 iPhone。','无法识别时检查驱动、数据线和信任状态。'],
-    ['申请','Windows · iOS 内测','等待审批和签名','保持数据线连接，30 分钟内就绪将自动安装。','模拟审批通过','超时后可点 USB 安装',
-    '等待管理员审核。','Cloud 以账号和设备去重，管理员为设备指定一个固定签名团队。','团队已分配且设备未被撤销。','撤销后停止下发。'],
+    ['申请','Windows · iOS 内测','等待审批和签名','保持数据线连接，签名包就绪后自动安装。','模拟审批通过','断开后重新插线即可继续',
+    '保持 USB 连接，等待签名包。','Cloud 以账号和设备去重。新申请可交给预设团队，也可由管理员分配。','团队已分配且设备未被撤销。','撤销后停止下发。'],
     ['签名','管理员 · Mac','准备设备签名包','从 Xcode 已有描述文件生成各团队的 IPA。','模拟签名完成','每个设备须有有效签名资格',
     '管理员在 Xcode 准备有效描述文件和证书。','beta.py 使用钥匙串签名，校验后发布到 Cloud。','匹配实际覆盖设备、团队和有效期。','未包含这台设备时等待有效的签名包。'],verify,install,
-    ['配对','Windows · iOS 内测','设置无线更新','两端连接同一 Wi-Fi 和 Tailscale。在手机开发者模式下选择本机，输入配对码。','模拟确认配对','iOS 27 起 · 示例码 482913',
-    '选择手机对应的节点，输入配对码后可开启自动更新。','roamrunctl pair control 在本机保存配对。','电脑验证连接成功。','不支持时继续使用 USB 更新。'],done]
+    ['无线准备','Windows · iOS 内测','开启 Wi-Fi 同步','保持插线，在 Apple 设备中开启接入 Wi-Fi 时显示此 iPhone，然后应用。','模拟拔线检测','同一 Wi-Fi',
+    '拔线后保持同一 Wi-Fi，等待 Bridge 检测。','go-ios 读取通过 Apple 设备服务发现的已配对 iPhone。','能通过无线读取目标手机的应用列表。','找不到设备或无法安装时插线更新。'],done]
 }
 function render() {
   const list = steps()

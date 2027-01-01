@@ -594,7 +594,7 @@ struct WorkspaceView: View {
                 Section("应用更新") {
                     LabeledContent("当前版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                     if Bundle.main.object(forInfoDictionaryKey: "BridgeWindowsBeta") as? Bool == true {
-                        Text("在 Windows Bridge 的「远程连接 → iOS 内测」中检查更新。首次用 USB 安装，在 iOS 27 及以上可配对无线更新。")
+                        Text("在 Windows Bridge 的「远程连接 → iOS 内测」中检查更新。首次通过 USB 安装。后续可在同一 Wi-Fi 下尝试更新，或插入 USB。")
                             .foregroundStyle(.secondary)
                     } else {
                         Button("检查更新", systemImage: "arrow.trianglehead.clockwise") { Task { await checkUpdate() } }

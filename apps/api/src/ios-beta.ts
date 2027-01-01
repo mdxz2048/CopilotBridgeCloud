@@ -4,6 +4,7 @@ import { and, arrayContains, desc, eq, gt, getTableColumns, inArray, sql } from 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { actor, admin, ApiError, audit } from './core.js';
+import { config } from './config.js';
 import { decryptSecret, encryptSecret } from './security.js';
 
 const udid = z.string().regex(/^(?:[a-f0-9]{8}-[a-f0-9]{16}|[a-f0-9]{40})$/i).toUpperCase();
@@ -20,7 +21,7 @@ export function registerIosBeta(app: FastifyInstance) {
   const event = z.object({
     id:z.uuid(), trace:z.uuid(), owner:z.uuid(), application:z.uuid().optional(),
     at:z.iso.datetime(), version:z.string().regex(/^(?:dev|[0-9.]{1,24})$/),
-    operation:z.enum(['scan','apply','check','usb','pair','wireless','auto','forget','wait','scheduled']),
+    operation:z.enum(['scan','apply','check','usb','pair','wireless','update','auto','forget','wait','scheduled']),
     step:z.enum(['operation','ios.list','ios.pair','ios.install','roamrunctl.pair','roamrunctl.install',
       'roamrunctl.devices','application','eligibility','download','verify']),
     result:z.enum(['start','ok','error','pending','signing','ready','revoked']),
@@ -60,10 +61,20 @@ export function registerIosBeta(app: FastifyInstance) {
     const deviceHash = hashDevice(device);
     await db.insert(applications).values({
       userId: user.id, deviceHash, encryptedUdid: encryptSecret(device),
+      team: config.IOS_BETA_TEAM_ID || null,
     }).onConflictDoNothing();
     const [row] = await db.select({id: applications.id}).from(applications)
       .where(and(eq(applications.userId, user.id), eq(applications.deviceHash, deviceHash)));
     return {id: row!.id};
+  });
+
+  app.post('/api/v1/ios/lookup', async (req, reply) => {
+    const {user} = await actor(req, true);
+    const {deviceHash} = z.object({deviceHash: z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
+    reply.header('Cache-Control', 'private, no-store');
+    const [row] = await db.select({id: applications.id}).from(applications)
+      .where(and(eq(applications.userId, user.id), eq(applications.deviceHash, deviceHash)));
+    return {id: row?.id ?? null};
   });
 
   app.post('/api/v1/ios/release', async (req, reply) => {
@@ -78,7 +89,7 @@ export function registerIosBeta(app: FastifyInstance) {
     const [match] = await db.select(download ? {...metadata, ipa} : metadata).from(artifacts)
       .where(and(eq(artifacts.team, row.team), arrayContains(deviceHashes, [row.deviceHash]),
         gt(artifacts.expiresAt, new Date())))
-      .orderBy(desc(artifacts.build), desc(artifacts.createdAt)).limit(1);
+      .orderBy(desc(artifacts.build), desc(artifacts.expiresAt), desc(artifacts.createdAt)).limit(1);
     return match ? {state: 'ready', release: match} : {state: 'signing'};
   });
 
@@ -92,7 +103,8 @@ export function registerIosBeta(app: FastifyInstance) {
     if (!summary) return rows.map(({encryptedUdid, deviceHash, ...row}) => ({...row, udid: decryptSecret(encryptedUdid)}));
     const packages = await db.select({team:artifacts.team,version:artifacts.version,build:artifacts.build,
       devices:artifacts.deviceHashes,expiresAt:artifacts.expiresAt}).from(artifacts)
-      .where(gt(artifacts.expiresAt,new Date())).orderBy(desc(artifacts.build),desc(artifacts.createdAt));
+      .where(gt(artifacts.expiresAt,new Date()))
+      .orderBy(desc(artifacts.build),desc(artifacts.expiresAt),desc(artifacts.createdAt));
     return rows.map(({encryptedUdid,deviceHash,...row})=>{
       const matches = packages.filter(pkg=>pkg.devices.includes(deviceHash));
       const current = matches.find(pkg=>pkg.team===row.team);

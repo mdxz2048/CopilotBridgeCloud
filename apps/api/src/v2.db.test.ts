@@ -63,6 +63,67 @@ describe.skipIf(!enabled)('V2 PostgreSQL invariants', () => {
   });
   afterAll(async () => { await dbModule?.pool.end(); });
 
+  it('restores iOS applications by account and serves the longest valid signature for a build', async () => {
+    const app = await (await import('./server.js')).createServer();
+    const {issueAccess} = await import('./security.js');
+    const {db, devices} = dbModule;
+    const {eq} = await import('drizzle-orm');
+    async function desktop(userId: string, id: string) {
+      const {privateKey, publicKey} = proofKey();
+      const [device] = await db.update(devices).set({publicKeyJwk: publicKey.export({format: 'jwk'})})
+        .where(eq(devices.id, id)).returning();
+      const token = await issueAccess(userId, id, 'USER', device.authVersion);
+      return async (url: string, payload: object) => ({
+        ...await signedHeaders(privateKey, 'POST', url, payload, token),
+        authorization: 'Bearer ' + token,
+        'x-device-id': device.deviceId,
+      });
+    }
+    type Headers = Record<string, string> | ((url: string, payload: object) => Promise<Record<string, string>>);
+    async function post(route: string, headers: Headers, payload: object) {
+      const url = '/api/v1/' + route;
+      const response = await app.inject({method: 'POST', url,
+        headers: typeof headers === 'function' ? await headers(url, payload) : headers, payload});
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    }
+    try {
+      const one = await desktop(ids.user, ids.device);
+      const two = await desktop(ids.secondUser, ids.secondDevice);
+      const adminHeaders = await testCookieHeaders(dbModule, ids.admin);
+      const deviceSerial = randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase();
+      const udid = '00008140-' + deviceSerial;
+      const deviceHash = createHash('sha256').update(udid).digest('hex');
+      const defaultTeam = process.env.IOS_BETA_TEAM_ID;
+      const team = defaultTeam || 'AAAAAAAAAA';
+      const {id} = await post('ios/apply', one, {udid: udid.toLowerCase()});
+      expect(await post('ios/lookup', one, {deviceHash})).toEqual({id});
+      expect(await post('ios/lookup', two, {deviceHash})).toEqual({id: null});
+      if (!defaultTeam) {
+        expect(await post('ios/release', one, {id, download: false})).toEqual({state: 'pending'});
+        await post('admin/ios/decision', adminHeaders, {id, team});
+      }
+      expect(await post('ios/release', one, {id, download: false})).toEqual({state: 'signing'});
+      const publish = (days: number) => post('admin/ios/publish', adminHeaders, {
+        team, bundle: 'com.copilotbridge.remote', version: '0.1.5', build: 6, devices: [udid],
+        expiresAt: new Date(Date.now() + days * 86400000).toISOString(),
+        ipa: Buffer.concat([Buffer.from([80, 75, 3, 4, days]), Buffer.from(deviceSerial)]).toString('base64'),
+      });
+      const longer = await publish(6);
+      await publish(3);
+      const metadata = await post('ios/release', one, {id, download: false});
+      expect(metadata.release.sha256).toBe(longer.sha256);
+      expect(metadata.release.ipa).toBeUndefined();
+      expect((await post('ios/release', one, {id, download: true})).release.sha256).toBe(longer.sha256);
+      expect(await post('ios/release', two, {id, download: true})).toEqual({state: 'revoked'});
+      await post('admin/ios/decision', adminHeaders, {id, team: null});
+      expect(await post('ios/apply', one, {udid})).toEqual({id});
+      expect(await post('ios/release', one, {id, download: true})).toEqual({state: 'revoked'});
+    } finally {
+      await app.close();
+    }
+  });
+
   it('configures unpaid GPT without network calls, preserves secrets, and enforces catalog ACL',async()=>{
     const {db,providers,providerCredentials,modelInstances,planModelAccess,userModelAccess,users,subscriptions}=dbModule;
     const [provider]=await db.insert(providers).values({code:'OPENAI_CC0011223344',name:'Unpaid fixture'}).returning();
