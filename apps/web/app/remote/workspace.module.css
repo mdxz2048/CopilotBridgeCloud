@@ -12,6 +12,7 @@
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  padding-top: env(safe-area-inset-top);
   font-family: system-ui, "Microsoft YaHei", sans-serif;
 }
 
@@ -44,6 +45,11 @@
 .gate h1 { font-size: clamp(1.5rem, 4vw, 2rem); }
 .gate p { color: var(--remote-muted); line-height: 1.7; }
 .code { display: inline-flex; margin-top: 1rem; padding: .8rem 1.15rem; border-radius: 12px; background: var(--remote-panel); letter-spacing: .24rem; font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+.gateActions { display: flex; flex-wrap: wrap; justify-content: center; gap: .65rem; margin-top: 1.35rem; }
+.gatePrimary, .gateSecondary { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 44px; padding: .6rem 1.15rem; border-radius: 12px; font-weight: 600; font-size: .95rem; }
+.gatePrimary { border: 0; background: var(--remote-green); color: #fff; }
+:global([data-theme="dark"]) .gatePrimary { color: #12211b; }
+.gateSecondary { border: 1px solid var(--remote-line); background: var(--remote-panel); }
 .layout { display: grid; grid-template-columns: minmax(12rem, 17rem) minmax(14rem, 20rem) minmax(0, 1fr); flex: 1; min-height: 0; }
 .sidebar, .list { padding: 1rem; border-right: 1px solid var(--remote-line); min-width: 0; overflow-y: auto; }
 .sidebar { background: var(--remote-panel); display: flex; flex-direction: column; }

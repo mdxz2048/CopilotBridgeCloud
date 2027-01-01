@@ -1,13 +1,14 @@
 import {Attachments, ProjectFiles} from './files';
 import {useEffect, useRef, useState, type RefObject} from 'react';
 import {Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, Folder, Monitor,
-  Pin, PinOff, Plus, RefreshCw, Search, SquarePen, Volume2, X, AudioLines, LayoutGrid, MessagesSquare} from 'lucide-react';
+  Pin, PinOff, Plus, QrCode, RefreshCw, Search, Smartphone, SquarePen, Volume2, X, AudioLines, LayoutGrid, MessagesSquare} from 'lucide-react';
 import Markdown from 'react-markdown';
 import {AppearanceToggle} from '../../components/appearance';
 import {loadActivity, recordActivity, saveActivity, type Activity} from './activity';
 import {request, RemoteError} from './request';
 import type {Conversation, Project, Terminal, Thread} from './workspace';
 import {Composer, type Extras} from './mobile-composer';
+import {InstallBanner, type RemotePwaState} from './pwa';
 import s from './mobile.module.css';
 export type {Extras} from './mobile-composer';
 
@@ -20,6 +21,7 @@ type Props = {
   messageList: RefObject<HTMLDivElement | null>; followReplies: RefObject<boolean>;
   error: string; failure: (error: unknown) => void; send: (extras: Extras) => Promise<boolean | undefined>;
   stop: () => void; launch: (terminal: Terminal) => void; launching: boolean;
+  pwa: RemotePwaState; onScan: () => void; onOpenGuide: () => void;
   choose: (terminal: Terminal, project: Project, thread?: Thread) => void; back: () => void;
 };
 const key = ({terminal, project}: Target) => terminal.terminalId + ':' + project.id;
@@ -175,6 +177,7 @@ export function MobileWorkspace(p: Props) {
         }}><i data-ready={t.online && t.ready}/><Monitor size={16}/>{name(t)}{!t.online ? ' · 离线' : !t.ready ? ' · 未就绪' : ''}</button>)}
       </nav>
       {active && <button className={s.activeProject} onClick={() => setFilterKey('')}><Folder size={16}/>{active.project.name}<X size={16}/></button>}
+      <InstallBanner pwa={p.pwa} onOpenGuide={p.onOpenGuide} />
       {search && <div className={s.search}><Search size={18}/><input autoFocus aria-label="搜索会话" placeholder="搜索会话" value={query} onChange={e => setQuery(e.target.value)}/>
         <button aria-label="关闭搜索" onClick={() => {setQuery('');setSearch(false);}}><X size={18}/></button></div>}
       <section data-index onScroll={event => {listPosition.current = event.currentTarget.scrollTop;}} className={s.index} aria-label="会话列表">
@@ -236,8 +239,12 @@ export function MobileWorkspace(p: Props) {
             setPins(next); try {localStorage.setItem(pinKey, JSON.stringify(next));} catch {} setPopup('');
           }}>{pins.includes(pin) ? <PinOff/> : <Pin/>}{pins.includes(pin) ? '取消置顶' : '置顶会话'}</button>}
           {!chat && <button onClick={() => {setRevision(v=>v+1);setPopup('');}}><RefreshCw/>刷新会话</button>}
+          <button onClick={() => {setPopup(''); p.onScan();}}><QrCode/>扫码添加电脑</button>
+          {p.pwa.showInstallEntry && <button onClick={async () => {
+            setPopup('');
+            if ((await p.pwa.triggerInstall()) === 'guide') p.onOpenGuide();
+          }}><Smartphone/>添加到主屏幕</button>}
           <div className={s.theme}><AppearanceToggle/>切换外观</div>
-          <small>用同一浏览器扫码添加其他电脑</small>
         </> : popup === 'computers' ? <>
           <strong>选择远程电脑</strong>
           {terminals.map(t => <button key={t.terminalId} onClick={() => change(t.terminalId)}><Monitor/>

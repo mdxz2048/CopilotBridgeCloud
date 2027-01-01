@@ -1,4 +1,3 @@
-import { registerIosBeta } from './ios-beta.js';
 import type { FastifyInstance } from 'fastify';
 import { costReservations, aiRequests, db, devices, providerAccountCredentials, providerAccounts, providers, referralRewards, referrals, refreshTokens, usageEvents, walletTransactions, wallets } from '@bridge/db';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -26,7 +25,6 @@ async function referralSummary(req: Parameters<typeof actor>[0]) {
   return { code: (await referralCodeFor(a.user.id)).code, registered: Number(counts.total), rewarded: Number(counts.rewarded), pointsEarned: Number(points.earned) };
 }
 export async function registerV2Routes(app: FastifyInstance) {
-  registerIosBeta(app);
   app.get('/api/v1/me', async req => {
     const a = await actor(req);
     const active = await currentSubscription(a.user.id);

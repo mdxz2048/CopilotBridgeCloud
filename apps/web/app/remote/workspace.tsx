@@ -1,12 +1,13 @@
 'use client';
 
-import {ArrowLeft, ArrowUp, ChevronRight, Folder, MessageSquare, Monitor, Plus, QrCode, Square} from 'lucide-react';
+import {ArrowLeft, ArrowUp, Camera, ChevronRight, Folder, MessageSquare, Monitor, Plus, QrCode, Smartphone, Square} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppearanceToggle} from '../../components/appearance';
 import {loadActivity, recordActivity, saveActivity, type Activity} from './activity';
 import {request, RemoteError} from './request';
 import {MobileWorkspace, type Extras} from './mobile';
 import {Attachments, ProjectFiles, formats, upload} from './files';
+import {InstallGuideModal, PairScannerModal, useRemotePwa} from './pwa';
 import styles from './workspace.module.css';
 
 export type Project = {id: string; name: string};
@@ -38,6 +39,9 @@ export function RemoteWorkspace() {
   const commandPath = '/workspace/command' + (terminalId ? '?terminalId=' + terminalId : '');
   const [gate, setGate] = useState('loading');
   const [pair, setPair] = useState<Pair | null>(null);
+  const pwa = useRemotePwa();
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [projectId, setProjectId] = useState('');
   const [mobileTitle, setMobileTitle] = useState('');
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -95,6 +99,18 @@ export function RemoteWorkspace() {
     setGate('open');
   }, []);
 
+  const claimCode = useCallback(async (code: string) => {
+    setScannerOpen(false);
+    setError('');
+    try {
+      const status = {...await request<Pair>('/pair/claim', {code}), state: 'WAITING'};
+      setPair(status);
+      setGate('waiting');
+    } catch (err) {
+      failure(err);
+    }
+  }, [failure]);
+
   useEffect(() => {
     initial.current ??= (async () => {
       const code = new URLSearchParams(location.hash.slice(1)).get('pair');
@@ -116,6 +132,7 @@ export function RemoteWorkspace() {
     })();
   }, [open, failure]);
 
+  const hasWorkspace = Boolean(workspace);
   useEffect(() => {
     if (gate !== 'waiting' && gate !== 'open') return;
     const controller = new AbortController();
@@ -126,7 +143,14 @@ export function RemoteWorkspace() {
           const status = await request<Pair>('/pair/status', {}, controller.signal);
           setPair(status);
           if (status.state === 'CONNECTED') await open(controller.signal);
-          else if (status.state !== 'WAITING') setGate(status.state === 'DENIED' ? 'denied' : 'scan');
+          else if (status.state !== 'WAITING') {
+            if (hasWorkspace) {
+              setGate('open');
+              setError(status.state === 'DENIED' ? '电脑拒绝了本次连接。' : '配对已过期，请重新扫码。');
+            } else {
+              setGate(status.state === 'DENIED' ? 'denied' : 'scan');
+            }
+          }
         } else await open(controller.signal);
       } catch (err) {
         if (!controller.signal.aborted) failure(err, gate === 'open');
@@ -136,7 +160,7 @@ export function RemoteWorkspace() {
     }
     timer = setTimeout(poll, gate === 'waiting' ? 1000 : 5000);
     return () => {controller.abort(); clearTimeout(timer);};
-  }, [gate, open, failure]);
+  }, [gate, hasWorkspace, open, failure]);
 
   useEffect(() => {
     if (mobile || !activeProjectId || !ready) return;
@@ -278,19 +302,28 @@ export function RemoteWorkspace() {
     }
   }
 
-  if (mobile && currentTerminal) return <MobileWorkspace
-    terminals={terminals} selected={currentTerminal} project={project} title={mobileTitle || threads?.find(t => t.id === threadId)?.title || ''}
-    threadId={threadId} conversation={conversation} sending={sending} draft={draft} setDraft={setDraft}
-    activity={activity} messageList={messageList} followReplies={followReplies} error={error || launchError} failure={failure}
-    progress={progress} cancel={() => transfer.current?.abort()} send={sendMessage} stop={stop} launch={launchChatGpt} launching={launching}
-    choose={(terminal, target, thread) => {
-      setSelected(terminal.terminalId);
-      setProjectTerminal(terminal.terminalId);
-      setProjectId(target.id);
-      setThreads(null);
-      setMobileTitle(thread?.title ?? '');
-      selectThread(thread?.id ?? '');
-    }} back={() => selectProject('')} />;
+  const overlays = <>
+    {scannerOpen && <PairScannerModal onCode={code => void claimCode(code)} onClose={() => setScannerOpen(false)} />}
+    {guideOpen && <InstallGuideModal pwa={pwa} onClose={() => setGuideOpen(false)} />}
+  </>;
+
+  if (mobile && currentTerminal && gate !== 'waiting') return <>
+    <MobileWorkspace
+      terminals={terminals} selected={currentTerminal} project={project} title={mobileTitle || threads?.find(t => t.id === threadId)?.title || ''}
+      threadId={threadId} conversation={conversation} sending={sending} draft={draft} setDraft={setDraft}
+      activity={activity} messageList={messageList} followReplies={followReplies} error={error || launchError} failure={failure}
+      progress={progress} cancel={() => transfer.current?.abort()} send={sendMessage} stop={stop} launch={launchChatGpt} launching={launching}
+      pwa={pwa} onScan={() => setScannerOpen(true)} onOpenGuide={() => setGuideOpen(true)}
+      choose={(terminal, target, thread) => {
+        setSelected(terminal.terminalId);
+        setProjectTerminal(terminal.terminalId);
+        setProjectId(target.id);
+        setThreads(null);
+        setMobileTitle(thread?.title ?? '');
+        selectThread(thread?.id ?? '');
+      }} back={() => selectProject('')} />
+    {overlays}
+  </>;
 
   return <main className={styles.surface}>
     <header className={styles.header}>
@@ -315,16 +348,33 @@ export function RemoteWorkspace() {
       {launchError && <span role="alert" className={styles.error}>{launchError}</span>}
       {!launchError && currentTerminal.launch === 'failed' && <span role="status">ChatGPT 尚未连接，请重试或查看电脑。</span>}
     </div>}
-    {!currentTerminal ? <div className={styles.gate}>
+    {!currentTerminal || gate === 'waiting' ? <div className={styles.gate}>
       <span className={styles.gateIcon}><QrCode size={30} /></span>
       <h1>{gate === 'waiting' ? '回到电脑确认连接' : gate === 'loading' ? '正在检查授权' : '连接你的电脑'}</h1>
       {gate === 'waiting' ? <>
-        <p>核对 Copilot Bridge 弹窗中的配对码，然后允许此浏览器。</p>
+        <p>核对 Copilot Bridge 弹窗中的配对码，然后允许此设备。</p>
         <output className={styles.code}>{pair?.comparison}</output>
-      </> : gate !== 'loading' && <p>
-        {gate === 'expired' ? '授权已到期或被撤销。' : gate === 'denied' ? '电脑拒绝了本次连接。' : ''}
-        在电脑版 Copilot Bridge 打开「远程连接 → 网页」，用手机扫码。
-      </p>}
+        {currentTerminal && <div className={styles.gateActions}>
+          <button type="button" className={styles.gateSecondary} onClick={() => setGate('open')}>返回工作区</button>
+        </div>}
+      </> : gate !== 'loading' && <>
+        <p>
+          {gate === 'expired' ? '授权已到期或被撤销。' : gate === 'denied' ? '电脑拒绝了本次连接。' : ''}
+          {pwa.standalone
+            ? '在电脑版 Copilot Bridge 打开「远程连接」，点击下方按钮扫电脑二维码即可连接。'
+            : '在电脑版 Copilot Bridge 打开「远程连接」，用手机相机扫码，或点下方按钮直接扫码。'}
+        </p>
+        <div className={styles.gateActions}>
+          <button type="button" className={styles.gatePrimary} onClick={() => setScannerOpen(true)}>
+            <Camera size={17} />扫电脑二维码
+          </button>
+          {pwa.showInstallEntry && <button type="button" className={styles.gateSecondary} onClick={async () => {
+            if ((await pwa.triggerInstall()) === 'guide') setGuideOpen(true);
+          }}>
+            <Smartphone size={17} />添加到主屏幕
+          </button>}
+        </div>
+      </>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
     </div> : <div className={styles.layout} data-stage={inThread ? 'thread' : project ? 'project' : 'projects'}>
       <aside className={styles.sidebar} aria-label="项目">
@@ -391,5 +441,6 @@ export function RemoteWorkspace() {
         </form>
       </section>}
     </div>}
+    {overlays}
   </main>;
 }
