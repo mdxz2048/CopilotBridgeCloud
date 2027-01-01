@@ -20,6 +20,9 @@ const schema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASSWORD: z.string().optional(),
   SMTP_FROM: z.preprocess(value => value === '' ? undefined : value, z.email().optional()),
+  WEB_PUSH_PUBLIC_KEY: z.preprocess(value => value === '' ? undefined : value, z.string().regex(/^[A-Za-z0-9_-]{80,100}$/).optional()),
+  WEB_PUSH_PRIVATE_KEY: z.preprocess(value => value === '' ? undefined : value, z.string().regex(/^[A-Za-z0-9_-]{40,50}$/).optional()),
+  WEB_PUSH_SUBJECT: z.preprocess(value => value === '' ? undefined : value, z.string().max(256).optional()),
 }).superRefine((value, ctx) => {
   if (value.STAGED_EMAIL_REGISTRATION_ENABLED !== 'true') return;
   for (const key of ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'TURNSTILE_EXPECTED_HOSTNAME',

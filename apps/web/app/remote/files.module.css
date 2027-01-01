@@ -12,4 +12,6 @@
 .dialog small {opacity:.72; font-size:12px;}
 .dialog svg, .download svg {flex:none;}
 .download.download button {color:var(--blue,#147bd1);}
+.downloadRow {display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px;}
+.shareBtn {font-size:13px !important; padding:4px 10px !important; min-height:32px !important; border-radius:999px; background:var(--pill,#f1f1f2) !important;}
 .download img, .picture {display:block; max-width:100%; max-height:220px; border-radius:12px; margin-top:6px;}

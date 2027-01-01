@@ -29,7 +29,8 @@
 
 .header { display: flex; align-items: center; gap: .65rem; min-height: 60px; padding: .75rem 1.15rem; border-bottom: 1px solid var(--remote-line); }
 .mark, .gateIcon { display: grid; place-items: center; color: var(--remote-green); background: var(--remote-hover); border-radius: 11px; width: 36px; height: 36px; }
-.appearance { margin-left: auto; }
+.appearance { margin-left: auto; display: inline-flex; align-items: center; gap: .4rem; }
+.pushBtn { width: 34px; height: 34px; border: 1px solid var(--remote-line); border-radius: 999px; background: transparent; display: grid; place-items: center; }
 .appearance :global(.appearance-toggle) { width: 34px; height: 34px; padding: .35rem; border: 1px solid var(--remote-line); }
 .device { font-size: .85rem; color: var(--remote-muted); display: inline-flex; align-items: center; gap: .5rem; }
 .device i { width: 7px; height: 7px; border-radius: 50%; background: #8b8e8b; }

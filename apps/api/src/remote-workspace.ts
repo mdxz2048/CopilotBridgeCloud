@@ -1,11 +1,12 @@
 import {randomBytes, randomInt, randomUUID} from 'node:crypto';
-import {db, devices, remotePairings, remoteSessions, users} from '@bridge/db';
+import {db, devices, remotePairings, remotePushSubscriptions, remoteSessions, users} from '@bridge/db';
 import {and, eq, gt, inArray, lte, sql} from 'drizzle-orm';
 import type {FastifyInstance, FastifyRequest} from 'fastify';
 import {z} from 'zod';
 import {config} from './config.js';
 import {actor, ApiError, audit} from './core.js';
 import {hashRefresh} from './security.js';
+import {isAllowedPushEndpoint, sendWebPush, type VapidConfig} from './web-push.js';
 
 const base = '/api/v1/remote';
 const origin = new URL(config.PUBLIC_BASE_URL).origin;
@@ -49,6 +50,25 @@ type Job = {
 };
 const connectionStage = z.enum(['launcher_missing', 'waiting_runtime', 'starting', 'launch_failed',
   'syncing', 'projects_failed', 'connected']);
+const desktopNotification = z.object({
+  id: z.string().min(1).max(120),
+  projectName: z.string().min(1).max(120),
+  title: z.string().min(1).max(160),
+  status: z.enum(['completed', 'failed', 'approval']).default('completed'),
+});
+const pushSubscribeSchema = z.object({
+  endpoint: z.string().max(2048).refine(isAllowedPushEndpoint, '无效的推送地址。'),
+  keys: z.object({
+    p256dh: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/),
+    auth: z.string().regex(/^[A-Za-z0-9_-]{20,30}$/),
+  }),
+});
+function vapidConfig(): VapidConfig | null {
+  if (!config.WEB_PUSH_PUBLIC_KEY || !config.WEB_PUSH_PRIVATE_KEY) return null;
+  const subject = config.WEB_PUSH_SUBJECT
+    || (config.SMTP_FROM ? `mailto:${config.SMTP_FROM}` : `mailto:support@${new URL(config.PUBLIC_BASE_URL).hostname}`);
+  return {publicKey: config.WEB_PUSH_PUBLIC_KEY, privateKey: config.WEB_PUSH_PRIVATE_KEY, subject};
+}
 type Host = {files: boolean; stage?: z.infer<typeof connectionStage>; composer: boolean; projects: z.infer<typeof project>[]; until: number; version: number; ready: boolean;
   launch: z.infer<typeof launchState> | null};
 const commandWait = 12_000;
@@ -92,6 +112,50 @@ async function browserSessions(req: FastifyRequest) {
 export function registerRemoteWorkspace(app: FastifyInstance) {
   const hosts = new Map<string, Host>();
   const jobs = new Map<string, Job>();
+  const notified = new Map<string, number>();
+  async function dispatchNotifications(deviceId: string, authVersion: number, deviceName: string,
+    items: z.infer<typeof desktopNotification>[]) {
+    const vapid = vapidConfig();
+    if (!vapid || !items.length) return;
+    const now = Date.now();
+    const fresh = items.filter(item => {
+      const key = `${deviceId}:${item.id}`;
+      if (notified.has(key)) return false;
+      notified.set(key, now);
+      return true;
+    });
+    if (!fresh.length) return;
+    const subs = await db.select({
+      id: remotePushSubscriptions.id, endpoint: remotePushSubscriptions.endpoint,
+      p256dh: remotePushSubscriptions.p256dh, auth: remotePushSubscriptions.auth,
+    }).from(remotePushSubscriptions)
+      .innerJoin(remoteSessions, eq(remotePushSubscriptions.sessionId, remoteSessions.id))
+      .where(and(eq(remotePushSubscriptions.deviceId, deviceId), eq(remoteSessions.authVersion, authVersion),
+        gt(remoteSessions.expiresAt, new Date())));
+    const uniqueSubs = [...new Map(subs.map(sub => [sub.endpoint, sub])).values()];
+    if (!uniqueSubs.length) return;
+    await Promise.allSettled(fresh.flatMap(item => {
+      const prefix = item.status === 'failed' ? '任务执行失败' : item.status === 'approval' ? '等待电脑审批' : '任务已完成';
+      const payload = {
+        title: `${prefix} · ${deviceName}`,
+        body: `${item.projectName} · ${item.title}`,
+        tag: `bridge-${deviceId.slice(0, 8)}-${item.id}`,
+        url: '/remote',
+      };
+      return uniqueSubs.map(async sub => {
+        try {
+          const outcome = await sendWebPush(sub, payload, vapid);
+          if (!outcome.ok && outcome.gone) {
+            await db.delete(remotePushSubscriptions).where(eq(remotePushSubscriptions.endpoint, sub.endpoint));
+          } else if (!outcome.ok) {
+            app.log.warn({deviceId, status: outcome.status, detail: outcome.detail}, 'remote.push.failed');
+          }
+        } catch (err) {
+          app.log.warn({deviceId, err: err instanceof Error ? err.message : 'unknown'}, 'remote.push.error');
+        }
+      });
+    }));
+  }
   function removeJobs(filter: (job: Job) => boolean) {
     for (const job of jobs.values()) {
       if (filter(job)) job.finish({ok: false, message: '远程访问权限已变化。'});
@@ -101,6 +165,9 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
     const now = new Date();
     for (const [key, host] of hosts) {
       if (host.until < now.getTime()) hosts.delete(key);
+    }
+    for (const [key, at] of notified) {
+      if (at < now.getTime() - 600_000) notified.delete(key);
     }
     void Promise.allSettled([
       db.delete(remotePairings).where(lte(remotePairings.expiresAt, now)),
@@ -213,13 +280,17 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
     group.post('/desktop/poll', async req => {
       const {device} = await actor(req, true);
       const id = device!.id;
-      const {projects, online, ready, includeAccounts, launch, composer, stage, files} = z.object({
+      const {projects, online, ready, includeAccounts, launch, composer, stage, files, notifications} = z.object({
         stage: connectionStage.optional(), files: z.boolean().default(false),
         projects: z.array(project).max(50), online: z.boolean(), ready: z.boolean(), includeAccounts: z.boolean(),
         composer: z.boolean().default(false), launch: launchState.nullable().default(null),
+        notifications: z.array(desktopNotification).max(10).optional(),
       }).parse(req.body);
       const now = new Date();
       const version = device!.authVersion;
+      if (online && notifications?.length) {
+        void dispatchNotifications(id, version, device!.deviceName, notifications);
+      }
       const previous = hosts.get(id);
       if (online && stage && (!previous || previous.until <= now.getTime() || previous.version !== version
         || previous.stage !== stage || previous.ready !== ready || previous.projects.length !== projects.length)) {
@@ -271,6 +342,82 @@ export function registerRemoteWorkspace(app: FastifyInstance) {
           projects: online ? host!.projects : []};
       });
       return {...terminals[0], terminals};
+    });
+
+    group.get('/push/config', async req => {
+      const sessions = await browserSessions(req);
+      if (!sessions.length) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
+      const vapid = vapidConfig();
+      const ids = sessions.map(row => row.session.id);
+      const existing = vapid ? await db.select({id: remotePushSubscriptions.id}).from(remotePushSubscriptions)
+        .where(inArray(remotePushSubscriptions.sessionId, ids)).limit(1) : [];
+      return {enabled: Boolean(vapid), publicKey: vapid?.publicKey ?? null, subscribed: existing.length > 0};
+    });
+
+    group.post('/push/subscribe', async req => {
+      sameOrigin(req);
+      const sessions = await browserSessions(req);
+      if (!sessions.length) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
+      if (!vapidConfig()) throw new ApiError(503, 'PUSH_NOT_CONFIGURED', '服务端暂未开启推送通知。');
+      const body = pushSubscribeSchema.parse(req.body);
+      for (const {session, device} of sessions) {
+        await db.insert(remotePushSubscriptions).values({
+          sessionId: session.id, deviceId: device.id,
+          endpoint: body.endpoint, p256dh: body.keys.p256dh, auth: body.keys.auth,
+        }).onConflictDoUpdate({
+          target: [remotePushSubscriptions.sessionId, remotePushSubscriptions.endpoint],
+          set: {p256dh: body.keys.p256dh, auth: body.keys.auth},
+        });
+      }
+      return {ok: true, count: sessions.length};
+    });
+
+    group.post('/push/unsubscribe', async req => {
+      sameOrigin(req);
+      const sessions = await browserSessions(req);
+      if (!sessions.length) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
+      const {endpoint} = z.object({endpoint: z.string().max(2048).optional()}).parse(req.body ?? {});
+      const ids = sessions.map(row => row.session.id);
+      await db.delete(remotePushSubscriptions).where(and(
+        inArray(remotePushSubscriptions.sessionId, ids),
+        endpoint ? eq(remotePushSubscriptions.endpoint, endpoint) : undefined,
+      ));
+      return {ok: true};
+    });
+
+    group.post('/push/test', {config: {rateLimit: {max: 6, timeWindow: '1 minute'}}}, async req => {
+      sameOrigin(req);
+      const sessions = await browserSessions(req);
+      if (!sessions.length) throw new ApiError(401, 'REMOTE_PAIR_REQUIRED');
+      const vapid = vapidConfig();
+      if (!vapid) throw new ApiError(503, 'PUSH_NOT_CONFIGURED', '服务端暂未开启推送通知。');
+      const ids = sessions.map(row => row.session.id);
+      const subs = await db.select({
+        endpoint: remotePushSubscriptions.endpoint,
+        p256dh: remotePushSubscriptions.p256dh,
+        auth: remotePushSubscriptions.auth,
+      }).from(remotePushSubscriptions).where(inArray(remotePushSubscriptions.sessionId, ids));
+      const uniqueSubs = [...new Map(subs.map(sub => [sub.endpoint, sub])).values()];
+      let sent = 0;
+      let failed = 0;
+      for (const sub of uniqueSubs) {
+        try {
+          const outcome = await sendWebPush(sub, {
+            title: 'Bridge 通知已开启',
+            body: '电脑上的 Codex 任务完成后将及时通知你。',
+            tag: 'bridge-test',
+            url: '/remote',
+          }, vapid);
+          if (outcome.ok) sent++;
+          else {
+            failed++;
+            if (outcome.gone) await db.delete(remotePushSubscriptions).where(eq(remotePushSubscriptions.endpoint, sub.endpoint));
+          }
+        } catch {
+          failed++;
+        }
+      }
+      return {ok: sent > 0, sent, failed};
     });
 
     group.post('/workspace/command', async req => {

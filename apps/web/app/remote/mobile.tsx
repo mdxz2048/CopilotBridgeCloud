@@ -1,6 +1,6 @@
 import {Attachments, ProjectFiles} from './files';
 import {useEffect, useRef, useState, type RefObject} from 'react';
-import {Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, Folder, Monitor,
+import {Bell, BellOff, BellRing, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, Folder, Monitor,
   Pin, PinOff, Plus, QrCode, RefreshCw, Search, Smartphone, SquarePen, Volume2, X, AudioLines, LayoutGrid, MessagesSquare} from 'lucide-react';
 import Markdown from 'react-markdown';
 import {AppearanceToggle} from '../../components/appearance';
@@ -8,7 +8,7 @@ import {loadActivity, recordActivity, saveActivity, type Activity} from './activ
 import {request, RemoteError} from './request';
 import type {Conversation, Project, Terminal, Thread} from './workspace';
 import {Composer, type Extras} from './mobile-composer';
-import {InstallBanner, type RemotePwaState} from './pwa';
+import {InstallBanner, type RemotePushState, type RemotePwaState} from './pwa';
 import s from './mobile.module.css';
 export type {Extras} from './mobile-composer';
 
@@ -21,7 +21,7 @@ type Props = {
   messageList: RefObject<HTMLDivElement | null>; followReplies: RefObject<boolean>;
   error: string; failure: (error: unknown) => void; send: (extras: Extras) => Promise<boolean | undefined>;
   stop: () => void; launch: (terminal: Terminal) => void; launching: boolean;
-  pwa: RemotePwaState; onScan: () => void; onOpenGuide: () => void;
+  pwa: RemotePwaState; push: RemotePushState; onScan: () => void; onOpenGuide: () => void;
   choose: (terminal: Terminal, project: Project, thread?: Thread) => void; back: () => void;
 };
 const key = ({terminal, project}: Target) => terminal.terminalId + ':' + project.id;
@@ -240,6 +240,21 @@ export function MobileWorkspace(p: Props) {
           }}>{pins.includes(pin) ? <PinOff/> : <Pin/>}{pins.includes(pin) ? '取消置顶' : '置顶会话'}</button>}
           {!chat && <button onClick={() => {setRevision(v=>v+1);setPopup('');}}><RefreshCw/>刷新会话</button>}
           <button onClick={() => {setPopup(''); p.onScan();}}><QrCode/>扫码添加电脑</button>
+          {p.push.available && <button disabled={p.push.busy} onClick={async () => {
+            if ((await p.push.toggle()) === 'need-install') {
+              setPopup('');
+              p.onOpenGuide();
+            }
+          }}>
+            {p.push.subscribed ? <BellOff/> : <Bell/>}
+            <span>{p.push.subscribed ? '关闭任务完成通知' : '开启任务完成通知'}
+              <small>{p.push.subscribed ? '已开启 · 后台与锁屏可提醒' : p.push.needsHomeScreen ? '添加到主屏幕后可开启' : '任务完成时推送到手机'}</small>
+            </span>
+          </button>}
+          {p.push.available && p.push.subscribed && <button disabled={p.push.busy} onClick={() => void p.push.sendTest()}>
+            <BellRing/>发送测试通知
+          </button>}
+          {p.push.message && <small role="status">{p.push.message}</small>}
           {p.pwa.showInstallEntry && <button onClick={async () => {
             setPopup('');
             if ((await p.pwa.triggerInstall()) === 'guide') p.onOpenGuide();

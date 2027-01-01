@@ -1,13 +1,13 @@
 'use client';
 
-import {ArrowLeft, ArrowUp, Camera, ChevronRight, Folder, MessageSquare, Monitor, Plus, QrCode, Smartphone, Square} from 'lucide-react';
+import {ArrowLeft, ArrowUp, Bell, BellOff, Camera, ChevronRight, Folder, MessageSquare, Monitor, Plus, QrCode, Smartphone, Square} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppearanceToggle} from '../../components/appearance';
 import {loadActivity, recordActivity, saveActivity, type Activity} from './activity';
 import {request, RemoteError} from './request';
 import {MobileWorkspace, type Extras} from './mobile';
 import {Attachments, ProjectFiles, formats, upload} from './files';
-import {InstallGuideModal, PairScannerModal, useRemotePwa} from './pwa';
+import {InstallGuideModal, PairScannerModal, useRemotePush, useRemotePwa} from './pwa';
 import styles from './workspace.module.css';
 
 export type Project = {id: string; name: string};
@@ -40,6 +40,8 @@ export function RemoteWorkspace() {
   const [gate, setGate] = useState('loading');
   const [pair, setPair] = useState<Pair | null>(null);
   const pwa = useRemotePwa();
+  const sessionSignature = terminals.map(item => item.terminalId).join(',');
+  const push = useRemotePush(pwa, Boolean(currentTerminal), sessionSignature);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [projectId, setProjectId] = useState('');
@@ -313,7 +315,7 @@ export function RemoteWorkspace() {
       threadId={threadId} conversation={conversation} sending={sending} draft={draft} setDraft={setDraft}
       activity={activity} messageList={messageList} followReplies={followReplies} error={error || launchError} failure={failure}
       progress={progress} cancel={() => transfer.current?.abort()} send={sendMessage} stop={stop} launch={launchChatGpt} launching={launching}
-      pwa={pwa} onScan={() => setScannerOpen(true)} onOpenGuide={() => setGuideOpen(true)}
+      pwa={pwa} push={push} onScan={() => setScannerOpen(true)} onOpenGuide={() => setGuideOpen(true)}
       choose={(terminal, target, thread) => {
         setSelected(terminal.terminalId);
         setProjectTerminal(terminal.terminalId);
@@ -329,7 +331,15 @@ export function RemoteWorkspace() {
     <header className={styles.header}>
       <span className={styles.mark}><Monitor size={18} /></span>
       <strong>Bridge 远程工作区</strong>
-      <div className={styles.appearance}><AppearanceToggle /></div>
+      <div className={styles.appearance}>
+        {currentTerminal && push.available && <button type="button" className={styles.pushBtn} disabled={push.busy}
+          title={push.subscribed ? '关闭任务完成通知' : '开启任务完成通知'}
+          aria-label={push.subscribed ? '关闭任务完成通知' : '开启任务完成通知'}
+          onClick={async () => {if ((await push.toggle()) === 'need-install') setGuideOpen(true);}}>
+          {push.subscribed ? <BellOff size={16}/> : <Bell size={16}/>}
+        </button>}
+        <AppearanceToggle />
+      </div>
       {currentTerminal && <span className={styles.device}>
         <i data-online={ready} aria-hidden="true" /><select aria-label="切换终端" className={styles.deviceName} value={terminalId} disabled={sending || launching}
           onChange={event => {selectProject(''); setSelected(event.target.value);}}>

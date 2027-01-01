@@ -183,6 +183,13 @@
       "when": 1798703026025,
       "tag": "0025_ios_beta",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798768500000,
+      "tag": "0026_remote_push",
+      "breakpoints": true
     }
   ]
 }

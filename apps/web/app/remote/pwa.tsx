@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Download, Share, Smartphone, X } from 'lucide-react';
 import jsQR from 'jsqr';
+import { request } from './request';
 import p from './pwa.module.css';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -12,6 +13,30 @@ interface BeforeInstallPromptEvent extends Event {
 
 const DISMISS_KEY = 'bridge.remote.pwa.dismissed';
 const PAIR_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
+
+function urlBase64ToUint8Array(base64Url: string) {
+  const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function arrayBufferToBase64Url(buffer: ArrayBuffer | null) {
+  if (!buffer) return '';
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function clearBadge() {
+  const nav = navigator as Navigator & { clearAppBadge?: () => Promise<void> };
+  if (typeof nav.clearAppBadge === 'function') {
+    void nav.clearAppBadge().catch(() => {});
+  }
+}
 
 export function extractPairCode(raw: string): string | null {
   const value = raw.trim();
@@ -90,6 +115,12 @@ export function useRemotePwa(): RemotePwaState {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
 
+    clearBadge();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') clearBadge();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
     // Keep iOS / Android status bar theme-color synchronized with the user's light/dark theme.
     const syncThemeColor = () => {
       const dark = document.documentElement.dataset.theme === 'dark';
@@ -111,6 +142,7 @@ export function useRemotePwa(): RemotePwaState {
       media.removeEventListener?.('change', onDisplayChange);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
+      document.removeEventListener('visibilitychange', onVisible);
       observer.disconnect();
     };
   }, []);
@@ -144,6 +176,147 @@ export function useRemotePwa(): RemotePwaState {
     bannerVisible,
     dismissBanner,
     triggerInstall,
+  };
+}
+
+export type RemotePushState = {
+  available: boolean;
+  needsHomeScreen: boolean;
+  subscribed: boolean;
+  busy: boolean;
+  message: string;
+  toggle: () => Promise<'need-install' | 'ok'>;
+  sendTest: () => Promise<void>;
+};
+
+async function serializeSubscription(sub: PushSubscription) {
+  const json = typeof sub.toJSON === 'function' ? sub.toJSON() : null;
+  const p256dh = json?.keys?.p256dh || arrayBufferToBase64Url(sub.getKey('p256dh'));
+  const auth = json?.keys?.auth || arrayBufferToBase64Url(sub.getKey('auth'));
+  if (!p256dh || !auth) throw new Error('浏览器未返回有效的推送密钥。');
+  return { endpoint: sub.endpoint, keys: { p256dh, auth } };
+}
+
+export function useRemotePush(pwa: RemotePwaState, active: boolean, sessionSignature: string): RemotePushState {
+  const [serverEnabled, setServerEnabled] = useState(false);
+  const [publicKey, setPublicKey] = useState<string | null>(null);
+  const [subscribed, setSubscribed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const browserSupported =
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window;
+  const needsHomeScreen = pwa.ios && !pwa.standalone;
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    async function sync() {
+      try {
+        const cfg = await request<{ enabled: boolean; publicKey: string | null; subscribed: boolean }>('/push/config');
+        if (cancelled) return;
+        setServerEnabled(cfg.enabled);
+        setPublicKey(cfg.publicKey);
+        if (!cfg.enabled || !browserSupported) {
+          setSubscribed(false);
+          return;
+        }
+        const reg = await navigator.serviceWorker.getRegistration('/remote');
+        const existing = await reg?.pushManager.getSubscription();
+        if (cancelled) return;
+        if (existing) {
+          const payload = await serializeSubscription(existing);
+          await request('/push/subscribe', payload);
+          if (!cancelled) setSubscribed(true);
+        } else {
+          setSubscribed(false);
+        }
+      } catch {}
+    }
+    void sync();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, sessionSignature, browserSupported]);
+
+  const toggle = useCallback(async (): Promise<'need-install' | 'ok'> => {
+    if (needsHomeScreen) {
+      setMessage('iPhone 请先添加到主屏幕，从桌面 Bridge 图标打开后再开启通知。');
+      return 'need-install';
+    }
+    if (!serverEnabled || !publicKey) {
+      setMessage('服务端暂未开启推送通知。');
+      return 'ok';
+    }
+    if (!browserSupported) {
+      setMessage('当前浏览器不支持网页推送通知。');
+      return 'ok';
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const reg =
+        (await navigator.serviceWorker.getRegistration('/remote')) ??
+        (await navigator.serviceWorker.register('/remote-sw.js', { scope: '/remote' }));
+      await navigator.serviceWorker.ready;
+      const current = await reg.pushManager.getSubscription();
+      if (subscribed && current) {
+        await request('/push/unsubscribe', { endpoint: current.endpoint }).catch(() => {});
+        await current.unsubscribe().catch(() => {});
+        setSubscribed(false);
+        setMessage('已关闭任务完成通知。');
+        return 'ok';
+      }
+      const permission =
+        Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setMessage('通知权限未开启，请在系统「设置 → 通知」中允许 Bridge 发送通知。');
+        return 'ok';
+      }
+      let sub = current;
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
+      const payload = await serializeSubscription(sub);
+      await request('/push/subscribe', payload);
+      setSubscribed(true);
+      setMessage('已开启任务完成通知，后台与锁屏时也会提醒。');
+      return 'ok';
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '开启通知失败，请稍后重试。');
+      return 'ok';
+    } finally {
+      setBusy(false);
+    }
+  }, [needsHomeScreen, serverEnabled, publicKey, browserSupported, subscribed]);
+
+  const sendTest = useCallback(async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const res = await request<{ ok: boolean; sent: number; failed: number }>('/push/test', {});
+      setMessage(res.ok ? '测试通知已发送，请留意通知栏。' : '测试通知发送失败，请重新关闭再开启通知。');
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : '测试通知发送失败。');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  return {
+    available: serverEnabled && (browserSupported || needsHomeScreen),
+    needsHomeScreen,
+    subscribed,
+    busy,
+    message,
+    toggle,
+    sendTest,
   };
 }
 

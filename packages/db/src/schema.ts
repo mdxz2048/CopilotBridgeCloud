@@ -75,6 +75,19 @@ export const remoteSessions = pgTable('remote_sessions', {
   createdAt: created(),
 }, t => [index('remote_sessions_device_idx').on(t.deviceId, t.expiresAt), index('remote_sessions_expiry_idx').on(t.expiresAt)]);
 
+export const remotePushSubscriptions = pgTable('remote_push_subscriptions', {
+  id: id(),
+  sessionId: uuid('session_id').notNull().references(() => remoteSessions.id, {onDelete: 'cascade'}),
+  deviceId: uuid('device_id').notNull().references(() => devices.id, {onDelete: 'cascade'}),
+  endpoint: text('endpoint').notNull(),
+  p256dh: text('p256dh').notNull(),
+  auth: text('auth').notNull(),
+  createdAt: created(),
+}, t => [
+  uniqueIndex('remote_push_session_endpoint_idx').on(t.sessionId, t.endpoint),
+  index('remote_push_device_idx').on(t.deviceId),
+]);
+
 // References the internal devices row, never the installation UUID supplied by a client.
 export const networkBindings = pgTable('network_bindings', {
   id: id(),

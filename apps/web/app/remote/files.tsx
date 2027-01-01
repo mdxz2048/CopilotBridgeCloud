@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import {Download, Folder, FolderOpen, X} from 'lucide-react';
+import {Download, Folder, FolderOpen, Share2, X} from 'lucide-react';
 import {request} from './request';
 import type {Conversation, Project, Terminal} from './workspace';
 import styles from './files.module.css';
@@ -10,6 +10,62 @@ type Entry = {name: string; directory: boolean};
 type Block = {data: string; size: number; stamp: number};
 const chunkSize = 524288;
 const limit = 100 * 1024 * 1024;
+
+const MIME_MAP: Record<string, string> = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+  rtf: 'application/rtf',
+  zip: 'application/zip',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  heic: 'image/heic',
+  bmp: 'image/bmp',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  m4v: 'video/x-m4v',
+  webm: 'video/webm',
+  avi: 'video/x-msvideo',
+  mkv: 'video/x-matroska',
+};
+
+function mimeType(name: string) {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return MIME_MAP[ext] ?? 'application/octet-stream';
+}
+
+function isIosDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function triggerAnchorDownload(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 
 async function command<T>(target: Target, body: object, signal?: AbortSignal) {
   const response = await request<{data:T}>('/workspace/command?terminalId=' + target.terminal.terminalId,
@@ -38,15 +94,42 @@ function DownloadFile({target,path}: {target:Target; path:string}) {
   const [progress,setProgress] = useState<number | null>(null);
   const [error,setError] = useState('');
   const [preview,setPreview] = useState('');
+  const [readyFile,setReadyFile] = useState<File | null>(null);
+  const [tip,setTip] = useState('');
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => {active.current?.abort();}, []);
   useEffect(() => () => {if (preview) URL.revokeObjectURL(preview);}, [preview]);
   const name = path.split('/').pop()!;
+
+  async function shareOrSave(file: File, fromFreshClick: boolean) {
+    const nav = navigator as Navigator & {
+      canShare?: (data: {files?: File[]}) => boolean;
+      share?: (data: {files?: File[]; title?: string}) => Promise<void>;
+    };
+    const canShare = typeof nav.share === 'function' && typeof nav.canShare === 'function' && nav.canShare({files: [file]});
+    if (canShare && (isIosDevice() || fromFreshClick)) {
+      try {
+        await nav.share({files: [file], title: file.name});
+        setTip('');
+        return true;
+      } catch (err) {
+        if ((err as Error).name === 'AbortError') return true;
+        if (!fromFreshClick) {
+          setTip('文件已就绪，点「保存 / 分享」存入手机或转发。');
+          return false;
+        }
+      }
+    }
+    triggerAnchorDownload(file, file.name);
+    return true;
+  }
+
   async function download() {
     if (active.current) {active.current.abort(); return;}
     const controller = new AbortController();
     active.current = controller;
     setError('');
+    setTip('');
     setProgress(0);
     try {
       const blocks: BlobPart[] = [];
@@ -64,24 +147,28 @@ function DownloadFile({target,path}: {target:Target; path:string}) {
         offset += bytes.length;
         setProgress(size ? Math.floor(100*offset/size) : 100);
       } while (offset < size);
-      const image = /\.(png|jpg|jpeg|webp|gif)$/i.exec(name)?.[1].toLowerCase();
-      const url = URL.createObjectURL(new Blob(blocks, {type:image ? 'image/'+(image==='jpg'?'jpeg':image) : 'application/octet-stream'}));
-      if (image) setPreview(url);
-      else setTimeout(() => URL.revokeObjectURL(url), 60000);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      const type = mimeType(name);
+      const file = new File(blocks, name, {type});
+      setReadyFile(file);
+      if (type.startsWith('image/') && !type.endsWith('heic')) {
+        setPreview(URL.createObjectURL(file));
+      }
+      await shareOrSave(file, false);
     } catch (err) {
       if (!controller.signal.aborted) setError((err as Error).message);
     } finally {active.current = null; setProgress(null);}
   }
+
   return <div className={styles.download}>
     {preview && <img src={preview} alt={name}/>}
-    <button type="button" onClick={() => void download()}>{progress === null ? <Download size={17}/> : <X size={17}/>}
-      {name}{progress !== null && ' · '+progress+'% · 取消'}</button>
+    <div className={styles.downloadRow}>
+      <button type="button" onClick={() => void download()}>{progress === null ? <Download size={17}/> : <X size={17}/>}
+        {name}{progress !== null && ' · '+progress+'% · 取消'}</button>
+      {readyFile && progress === null && <button type="button" className={styles.shareBtn} onClick={() => void shareOrSave(readyFile, true)}>
+        <Share2 size={15}/>保存 / 分享
+      </button>}
+    </div>
+    {tip && <small>{tip}</small>}
     {error && <small role="alert">{error}</small>}
   </div>;
 }
